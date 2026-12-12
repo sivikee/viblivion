@@ -1,0 +1,406 @@
+// On-screen touch controls for iOS (IosPort.h). They drive an SDL virtual game controller, so the game sees an Xbox
+// layout pad as with any other (InputSDL.cpp): a floating left stick on the left half, drag to look on the right,
+// A B X Y, the shoulders and triggers, the stick clicks, View and Menu, and the d-pad. Shown only while no other game
+// controller is connected; one connecting hides them and takes the virtual pad away, so it becomes the first pad.
+#import <GameController/GameController.h>
+#import <QuartzCore/QuartzCore.h>
+#import <UIKit/UIKit.h>
+#include "Port/iOS/IosPort.h"
+#include <SDL.h>
+#include <SDL_syswm.h>
+#include <math.h>
+
+namespace
+{
+    SDL_Joystick* g_pPad;   // the virtual pad, open while the controls show
+    bool g_bVisible;
+
+    // The virtual pad's device index, or -1.
+    int VirtualIndex()
+    {
+        for (int i = 0, n = SDL_NumJoysticks(); i < n; ++i)
+            if (SDL_JoystickIsVirtual(i))
+                return i;
+        return -1;
+    }
+
+    void AttachPad()
+    {
+        if (g_pPad)
+            return;
+        SDL_VirtualJoystickDesc kDesc;
+        SDL_zero(kDesc);
+        kDesc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+        kDesc.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+        kDesc.naxes = SDL_CONTROLLER_AXIS_MAX;
+        kDesc.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
+        kDesc.name = "Touch controls";
+        int iIndex = SDL_JoystickAttachVirtualEx(&kDesc);
+        if (iIndex >= 0)
+            g_pPad = SDL_JoystickOpen(iIndex);
+        if (g_pPad)   // raw axes span both signs: triggers rest at the bottom
+        {
+            SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768);
+            SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -32768);
+        }
+    }
+
+    void DetachPad()
+    {
+        if (!g_pPad)
+            return;
+        SDL_JoystickClose(g_pPad);
+        g_pPad = nullptr;
+        int iIndex = VirtualIndex();
+        if (iIndex >= 0)
+            SDL_JoystickDetachVirtual(iIndex);
+    }
+
+    Sint16 AxisValue(CGFloat f)
+    {
+        f = f < -1 ? -1 : (f > 1 ? 1 : f);
+        return (Sint16)lround(f * 32767);
+    }
+
+    // A control: an SDL button, a trigger (an axis pressed all the way), or the d-pad's four directions.
+    enum class Kind { Button, Trigger };
+    struct Control
+    {
+        Kind eKind;
+        int iId;              // SDL_GameControllerButton, or SDL_GameControllerAxis for a trigger
+        const char* pLabel;
+        bool bPill;           // drawn as a rounded rectangle (shoulders, triggers, View and Menu)
+        CGRect kFrame;        // laid out in -layoutSubviews
+        int iTouches;         // fingers on it
+    };
+}
+
+@interface VTouchOverlay : UIView
+@end
+
+@implementation VTouchOverlay
+{
+    Control m_akControls[19];
+    int m_iControls;
+    NSMapTable<UITouch*, NSNumber*>* m_pTouches;   // touch -> control index, or kStick / kLook
+    UITouch* m_pStickTouch;
+    CGPoint m_kStickBase, m_kStickPos;
+    UITouch* m_pLookTouch;
+    CGPoint m_kLookLast;
+    CFTimeInterval m_fLookMoved;
+    CADisplayLink* m_pLink;
+    UIImpactFeedbackGenerator* m_pHaptic;
+}
+
+static const int kStick = -1, kLook = -2;
+static const CGFloat kStickRadius = 64;
+
+- (instancetype)initWithFrame:(CGRect)akFrame
+{
+    if (!(self = [super initWithFrame:akFrame]))
+        return nil;
+    self.opaque = NO;
+    self.backgroundColor = UIColor.clearColor;
+    self.multipleTouchEnabled = YES;
+    self.contentMode = UIViewContentModeRedraw;
+    self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    m_pTouches = [NSMapTable strongToStrongObjectsMapTable];
+    m_pHaptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    struct { Kind e; int id; const char* label; bool pill; } const kList[] = {
+        {Kind::Button, SDL_CONTROLLER_BUTTON_A, "A", false},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_B, "B", false},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_X, "X", false},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_Y, "Y", false},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, "LB", true},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, "RB", true},
+        {Kind::Trigger, SDL_CONTROLLER_AXIS_TRIGGERLEFT, "LT", true},
+        {Kind::Trigger, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, "RT", true},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_BACK, "View", true},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_START, "Menu", true},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_LEFTSTICK, "LS", false},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_RIGHTSTICK, "RS", false},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_DPAD_UP, "▲", false},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_DPAD_DOWN, "▼", false},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_DPAD_LEFT, "◀", false},
+        {Kind::Button, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, "▶", false},
+    };
+    for (const auto& c : kList)
+        m_akControls[m_iControls++] = {c.e, c.id, c.label, c.pill, CGRectZero, 0};
+    m_pLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+    [m_pLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    return self;
+}
+
+- (void)layoutSubviews
+{
+    [super layoutSubviews];
+    UIEdgeInsets kSafe = self.safeAreaInsets;
+    CGRect b = UIEdgeInsetsInsetRect(self.bounds, kSafe);
+    CGFloat W = b.size.width, H = b.size.height, x0 = b.origin.x, y0 = b.origin.y;
+    CGFloat r = 30, s = 62;   // face button radius and spacing
+    CGPoint kFace = CGPointMake(x0 + W - 24 - r - s, y0 + H - 24 - r - s);
+    auto circle = [&](int i, CGFloat x, CGFloat y, CGFloat rr) { m_akControls[i].kFrame = CGRectMake(x - rr, y - rr, rr * 2, rr * 2); };
+    circle(0, kFace.x, kFace.y + s, r);   // A
+    circle(1, kFace.x + s, kFace.y, r);   // B
+    circle(2, kFace.x - s, kFace.y, r);   // X
+    circle(3, kFace.x, kFace.y - s, r);   // Y
+    CGFloat pw = 84, ph = 40;
+    m_akControls[4].kFrame = CGRectMake(x0 + 16, y0 + 16 + ph + 10, pw, ph);           // LB
+    m_akControls[5].kFrame = CGRectMake(x0 + W - 16 - pw, y0 + 16 + ph + 10, pw, ph);  // RB
+    m_akControls[6].kFrame = CGRectMake(x0 + 16, y0 + 16, pw, ph);                     // LT
+    m_akControls[7].kFrame = CGRectMake(x0 + W - 16 - pw, y0 + 16, pw, ph);            // RT
+    m_akControls[8].kFrame = CGRectMake(x0 + W / 2 - 8 - 72, y0 + 12, 72, 32);         // View
+    m_akControls[9].kFrame = CGRectMake(x0 + W / 2 + 8, y0 + 12, 72, 32);              // Menu
+    circle(10, x0 + 16 + pw + 40, y0 + 16 + ph + 5, 24);                               // LS
+    circle(11, kFace.x - s - r - 40, kFace.y + s + 6, 24);                             // RS
+    CGPoint kPad = CGPointMake(x0 + 16 + 30 + 40, y0 + H * 0.5);
+    CGFloat d = 38, dr = 20;
+    circle(12, kPad.x, kPad.y - d, dr);
+    circle(13, kPad.x, kPad.y + d, dr);
+    circle(14, kPad.x - d, kPad.y, dr);
+    circle(15, kPad.x + d, kPad.y, dr);
+    [self setNeedsDisplay];
+}
+
+- (int)controlAt:(CGPoint)p
+{
+    for (int i = 0; i < m_iControls; ++i)
+        if (CGRectContainsPoint(CGRectInset(m_akControls[i].kFrame, -8, -8), p))
+            return i;
+    return -100;
+}
+
+- (void)press:(int)i down:(bool)abDown
+{
+    Control& c = m_akControls[i];
+    c.iTouches += abDown ? 1 : -1;
+    if (c.iTouches < 0)
+        c.iTouches = 0;
+    bool bOn = c.iTouches > 0;
+    if (g_pPad)
+    {
+        if (c.eKind == Kind::Trigger)
+            SDL_JoystickSetVirtualAxis(g_pPad, c.iId, bOn ? 32767 : -32768);
+        else
+            SDL_JoystickSetVirtualButton(g_pPad, c.iId, bOn ? 1 : 0);
+    }
+    if (abDown)
+        [m_pHaptic impactOccurred];
+    [self setNeedsDisplay];
+}
+
+- (void)touchesBegan:(NSSet<UITouch*>*)akTouches withEvent:(UIEvent*)apEvent
+{
+    for (UITouch* t in akTouches)
+    {
+        CGPoint p = [t locationInView:self];
+        int i = [self controlAt:p];
+        if (i >= 0)
+            [self press:i down:true];
+        else if (p.x < self.bounds.size.width * 0.45 && !m_pStickTouch)
+        {
+            i = kStick;
+            m_pStickTouch = t;
+            m_kStickBase = m_kStickPos = p;
+        }
+        else if (!m_pLookTouch)
+        {
+            i = kLook;
+            m_pLookTouch = t;
+            m_kLookLast = p;
+        }
+        else
+            continue;
+        [m_pTouches setObject:@(i) forKey:t];
+    }
+    [self setNeedsDisplay];
+}
+
+- (void)touchesMoved:(NSSet<UITouch*>*)akTouches withEvent:(UIEvent*)apEvent
+{
+    for (UITouch* t in akTouches)
+    {
+        CGPoint p = [t locationInView:self];
+        if (t == m_pStickTouch)
+        {
+            CGFloat dx = p.x - m_kStickBase.x, dy = p.y - m_kStickBase.y, len = hypot(dx, dy);
+            if (len > kStickRadius)   // the base follows a finger that runs past the rim
+            {
+                m_kStickBase.x = p.x - dx / len * kStickRadius;
+                m_kStickBase.y = p.y - dy / len * kStickRadius;
+            }
+            m_kStickPos = p;
+            if (g_pPad)
+            {
+                SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_LEFTX, AxisValue((p.x - m_kStickBase.x) / kStickRadius));
+                SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_LEFTY, AxisValue((p.y - m_kStickBase.y) / kStickRadius));
+            }
+            [self setNeedsDisplay];
+        }
+        else if (t == m_pLookTouch)
+        {
+            // Finger speed as the right stick: 12 points a frame is full deflection.
+            CGFloat dx = p.x - m_kLookLast.x, dy = p.y - m_kLookLast.y;
+            m_kLookLast = p;
+            m_fLookMoved = CACurrentMediaTime();
+            if (g_pPad)
+            {
+                SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_RIGHTX, AxisValue(dx / 12));
+                SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_RIGHTY, AxisValue(dy / 12));
+            }
+        }
+    }
+}
+
+- (void)endTouches:(NSSet<UITouch*>*)akTouches
+{
+    for (UITouch* t in akTouches)
+    {
+        NSNumber* pRole = [m_pTouches objectForKey:t];
+        if (!pRole)
+            continue;
+        [m_pTouches removeObjectForKey:t];
+        int i = pRole.intValue;
+        if (i >= 0)
+            [self press:i down:false];
+        else if (i == kStick)
+        {
+            m_pStickTouch = nil;
+            if (g_pPad)
+            {
+                SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_LEFTX, 0);
+                SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_LEFTY, 0);
+            }
+        }
+        else if (i == kLook)
+        {
+            m_pLookTouch = nil;
+            [self stopLook];
+        }
+    }
+    [self setNeedsDisplay];
+}
+
+- (void)touchesEnded:(NSSet<UITouch*>*)akTouches withEvent:(UIEvent*)apEvent { [self endTouches:akTouches]; }
+- (void)touchesCancelled:(NSSet<UITouch*>*)akTouches withEvent:(UIEvent*)apEvent { [self endTouches:akTouches]; }
+
+- (void)stopLook
+{
+    if (g_pPad)
+    {
+        SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_RIGHTX, 0);
+        SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_RIGHTY, 0);
+    }
+}
+
+// Each frame: a resting look finger stops the camera; the controls stay above the views SDL adds later (the Metal
+// view comes with the Vulkan surface).
+- (void)tick:(CADisplayLink*)apLink
+{
+    if (m_pLookTouch && CACurrentMediaTime() - m_fLookMoved > 0.05)
+        [self stopLook];
+    UIView* pParent = self.superview;
+    if (pParent && pParent.subviews.lastObject != self)
+        [pParent bringSubviewToFront:self];
+}
+
+- (void)releaseAll
+{
+    [m_pTouches removeAllObjects];
+    m_pStickTouch = m_pLookTouch = nil;
+    for (int i = 0; i < m_iControls; ++i)
+        m_akControls[i].iTouches = 0;
+    [self setNeedsDisplay];
+}
+
+- (void)drawRect:(CGRect)akRect
+{
+    UIColor* pFill = [UIColor colorWithWhite:0.1 alpha:0.35];
+    UIColor* pDown = [UIColor colorWithWhite:0.9 alpha:0.45];
+    UIColor* pRim = [UIColor colorWithWhite:1.0 alpha:0.45];
+    UIColor* pText = [UIColor colorWithWhite:1.0 alpha:0.8];
+    for (int i = 0; i < m_iControls; ++i)
+    {
+        const Control& c = m_akControls[i];
+        UIBezierPath* pPath = c.bPill ? [UIBezierPath bezierPathWithRoundedRect:c.kFrame cornerRadius:c.kFrame.size.height / 2]
+                                      : [UIBezierPath bezierPathWithOvalInRect:c.kFrame];
+        [(c.iTouches ? pDown : pFill) setFill];
+        [pPath fill];
+        [pRim setStroke];
+        pPath.lineWidth = 1.5;
+        [pPath stroke];
+        NSString* pLabel = [NSString stringWithUTF8String:c.pLabel];
+        CGFloat fSize = c.kFrame.size.height > 50 ? 22 : 15;
+        NSDictionary* pAttrs = @{NSFontAttributeName: [UIFont boldSystemFontOfSize:fSize], NSForegroundColorAttributeName: pText};
+        CGSize kSize = [pLabel sizeWithAttributes:pAttrs];
+        [pLabel drawAtPoint:CGPointMake(CGRectGetMidX(c.kFrame) - kSize.width / 2, CGRectGetMidY(c.kFrame) - kSize.height / 2)
+             withAttributes:pAttrs];
+    }
+    // The left stick: where the finger is, or a hint of where it goes.
+    CGPoint kBase = m_pStickTouch ? m_kStickBase
+                                  : CGPointMake(self.safeAreaInsets.left + 40 + kStickRadius * 2.2, self.bounds.size.height - self.safeAreaInsets.bottom - 40 - kStickRadius);
+    CGPoint kKnob = m_pStickTouch ? m_kStickPos : kBase;
+    UIBezierPath* pBase = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(kBase.x - kStickRadius, kBase.y - kStickRadius, kStickRadius * 2, kStickRadius * 2)];
+    [[UIColor colorWithWhite:0.1 alpha:m_pStickTouch ? 0.35 : 0.18] setFill];
+    [pBase fill];
+    [pRim setStroke];
+    [pBase stroke];
+    UIBezierPath* pKnob = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(kKnob.x - 28, kKnob.y - 28, 56, 56)];
+    [(m_pStickTouch ? pDown : pFill) setFill];
+    [pKnob fill];
+    [pKnob stroke];
+}
+@end
+
+namespace
+{
+    VTouchOverlay* g_pOverlay;
+
+    // Shown with a virtual pad while no other controller is there; hidden without one otherwise.
+    void Update()
+    {
+        bool bShow = GCController.controllers.count == 0;
+        if (bShow == g_bVisible && (g_pPad != nullptr) == bShow)
+            return;
+        g_bVisible = bShow;
+        if (bShow)
+            AttachPad();
+        else
+        {
+            [g_pOverlay releaseAll];
+            DetachPad();
+        }
+        g_pOverlay.hidden = !bShow;
+    }
+}
+
+namespace port
+{
+namespace ios
+{
+    void AttachTouchControls(SDL_Window* apWindow)
+    {
+        if (g_pOverlay)
+            return;
+        SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);   // before the game's own input start: the pad is there for it
+        SDL_SysWMinfo kInfo;
+        SDL_VERSION(&kInfo.version);
+        if (!SDL_GetWindowWMInfo(apWindow, &kInfo) || !kInfo.info.uikit.window)
+            return;
+        UIView* pRoot = kInfo.info.uikit.window.rootViewController.view;
+        if (!pRoot)
+            return;
+        g_pOverlay = [[VTouchOverlay alloc] initWithFrame:pRoot.bounds];
+        [pRoot addSubview:g_pOverlay];
+        for (NSNotificationName n in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification])
+            [[NSNotificationCenter defaultCenter] addObserverForName:n object:nil queue:NSOperationQueue.mainQueue
+                                                          usingBlock:^(NSNotification*) { Update(); }];
+        g_bVisible = false;
+        Update();
+        if (!g_bVisible)
+            g_pOverlay.hidden = YES;
+    }
+
+    bool TouchControlsVisible() { return g_bVisible; }
+}
+}

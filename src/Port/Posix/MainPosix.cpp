@@ -9,12 +9,76 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+#if TARGET_OS_IOS
+#include <SDL.h>
+#include <SDL_main.h>   // main becomes SDL_main: SDL2main starts UIKit, then runs it
+#include "Port/iOS/IosPort.h"
+#endif
 
 int WinMain(HINSTANCE hInInstance, HINSTANCE hPrevInstance, LPSTR pCmdLine, int nCmdShow);
 
+#if TARGET_OS_IOS
+// The first run's Oblivion.ini: Oblivion_default.ini with the app's preset.txt over it ("Section:Key=value" lines,
+// '#' comments), for a phone's GPU and memory. Later runs keep the player's settings.
+static void PrepareIosIni()
+{
+    const char kIni[] = "My Games\\Oblivion\\Oblivion.ini";
+    struct stat kStat;
+    if (!stat("My Games/Oblivion/Oblivion.ini", &kStat))
+        return;
+    mkdir("My Games", 0755);
+    mkdir("My Games/Oblivion", 0755);
+    if (FILE* pIn = fopen("Oblivion_default.ini", "rb"))
+    {
+        if (FILE* pOut = fopen("My Games/Oblivion/Oblivion.ini", "wb"))
+        {
+            char ac[65536];
+            for (size_t n; (n = fread(ac, 1, sizeof(ac), pIn)) > 0;)
+                fwrite(ac, 1, n, pOut);
+            fclose(pOut);
+        }
+        fclose(pIn);
+    }
+    FILE* f = fopen((port::ios::BundleFolder() + "/preset.txt").c_str(), "r");
+    if (!f)
+        return;
+    char acLine[512];
+    while (fgets(acLine, sizeof(acLine), f))
+    {
+        acLine[strcspn(acLine, "\r\n")] = 0;
+        char* pColon = strchr(acLine, ':');
+        char* pEq = pColon ? strchr(pColon, '=') : 0;
+        if (acLine[0] == '#' || !pEq)
+            continue;
+        *pColon = *pEq = 0;
+        WritePrivateProfileStringA(acLine, pColon + 1, pEq + 1, kIni);
+    }
+    fclose(f);
+}
+#endif
+
 int main(int argc, char** argv)
 {
-#ifndef __SWITCH__
+#if TARGET_OS_IOS
+    // The app's Documents folder is the game folder, as the Switch's SD card folder is: Data, Oblivion_default.ini,
+    // and the ini, saves and Plugins.txt where a GOG install keeps them (My Games/Oblivion, Local/Oblivion).
+    std::string kDocs = port::ios::DocumentsFolder();
+    setenv("TES4_USER_DIR", kDocs.c_str(), 0);
+    chdir(kDocs.c_str());
+    struct stat kData;
+    if (stat("Data/Oblivion.esm", &kData))
+    {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Oblivion",
+            "The game files aren't here yet. Install from your Mac or PC with ViblivionEverywhere (Install to iPhone), "
+            "or copy your Oblivion folder's contents (Data, Oblivion_default.ini) into Oblivion's folder in the Files "
+            "app or in Finder.", 0);
+        return 1;
+    }
+    PrepareIosIni();
+#elif !defined(__SWITCH__)
     // Started from Finder or a file manager the working folder is home: use the executable's if it holds Data.
     struct stat kStat;
     char acExe[4096];

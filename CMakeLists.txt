@@ -8,6 +8,8 @@
 #            glslang; macOS also -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
 #   macOS:   cmake -G Ninja -B build/macos -DCMAKE_PREFIX_PATH=$(brew --prefix openal-soft)
 #            (Apple clang and ld64; SDL2, OpenAL Soft, MoltenVK and shaderc from Homebrew)
+#   iOS:     toolchain/ios/build-deps.sh iphoneos, then
+#            cmake -G Ninja -B build/ios -DCMAKE_TOOLCHAIN_FILE=toolchain/ios/toolchain-ios.cmake (an unsigned .app)
 cmake_minimum_required(VERSION 3.20)
 project(Oblivion C CXX)
 
@@ -60,8 +62,25 @@ else()
         if(APPLE)
             set(CMAKE_FIND_FRAMEWORK LAST)   # OpenAL Soft, not Apple's deprecated OpenAL.framework (no alext.h)
         endif()
-        set(TES4_STATIC_DEPS "" CACHE PATH "static SDL2, OpenAL Soft and glslang (toolchain/tools/build_deps.sh)")
-        if(TES4_STATIC_DEPS)
+        if(IOS)
+            # Everything static: iOS loads no libraries but the system's (toolchain/ios/build-deps.sh).
+            set(TES4_STATIC_DEPS ${CMAKE_SOURCE_DIR}/build/ios-deps-${TES4_IOS_SDK} CACHE PATH "toolchain/ios/build-deps.sh output")
+            if(NOT EXISTS ${TES4_STATIC_DEPS}/MoltenVK.framework)
+                message(FATAL_ERROR "No ${TES4_STATIC_DEPS}: run toolchain/ios/build-deps.sh ${TES4_IOS_SDK}")
+            endif()
+        else()
+            set(TES4_STATIC_DEPS "" CACHE PATH "static SDL2, OpenAL Soft and glslang (toolchain/tools/build_deps.sh)")
+        endif()
+        if(IOS)
+            set(SDL2_INCLUDE_DIRS ${TES4_STATIC_DEPS}/include/SDL2)
+            set(OPENAL_INCLUDE_DIR ${TES4_STATIC_DEPS}/include/AL)
+            set(OPENAL_LIBRARY ${TES4_STATIC_DEPS}/lib/libopenal.a)
+            set(SDL2_LIBRARIES ${TES4_STATIC_DEPS}/lib/libSDL2main.a ${TES4_STATIC_DEPS}/lib/libSDL2.a)
+            foreach(f AudioToolbox AVFoundation CoreAudio CoreBluetooth CoreFoundation CoreGraphics CoreHaptics
+                      CoreMotion Foundation GameController IOSurface Metal OpenGLES QuartzCore UIKit)
+                list(APPEND SDL2_LIBRARIES "-framework ${f}")
+            endforeach()
+        elseif(TES4_STATIC_DEPS)
             set(SDL2_INCLUDE_DIRS ${TES4_STATIC_DEPS}/include/SDL2)
             set(OPENAL_INCLUDE_DIR ${TES4_STATIC_DEPS}/include/AL)
             set(OPENAL_LIBRARY ${TES4_STATIC_DEPS}/lib/libopenal.a)
@@ -165,14 +184,20 @@ elseif(NX)
     set(FFMPEG_LINK_LIBRARIES ${FFMPEG_DIR}/lib/libavformat.a ${FFMPEG_DIR}/lib/libavcodec.a
         ${FFMPEG_DIR}/lib/libswscale.a ${FFMPEG_DIR}/lib/libavutil.a)
 else()
-    if(APPLE)
+    if(IOS)
+        set(TES4_FFMPEG_TARGET ios)
+    elseif(APPLE)
         set(TES4_FFMPEG_TARGET macos-${CMAKE_SYSTEM_PROCESSOR})
         set(TES4_SO .dylib)
     else()
         set(TES4_FFMPEG_TARGET linux-${CMAKE_SYSTEM_PROCESSOR})
         set(TES4_SO .so)
     endif()
-    if(TES4_STATIC_DEPS OR APPLE)
+    if(IOS)
+        set(FFMPEG_INCLUDE_DIRS ${TES4_STATIC_DEPS}/include)
+        set(FFMPEG_LIBRARIES ${TES4_STATIC_DEPS}/lib/libavformat.a ${TES4_STATIC_DEPS}/lib/libavcodec.a
+            ${TES4_STATIC_DEPS}/lib/libswscale.a ${TES4_STATIC_DEPS}/lib/libavutil.a)
+    elseif(TES4_STATIC_DEPS OR APPLE)
         set(FFMPEG_DIR ${CMAKE_SOURCE_DIR}/toolchain/ffmpeg-${TES4_FFMPEG_TARGET} CACHE PATH "build_ffmpeg.sh prefix")
         if(NOT EXISTS ${FFMPEG_DIR}/include/libavcodec/avcodec.h)
             message(FATAL_ERROR "no FFmpeg in ${FFMPEG_DIR}: run toolchain/tools/build_ffmpeg.sh ${TES4_FFMPEG_TARGET} ${FFMPEG_DIR}")
@@ -238,6 +263,13 @@ endif()
 
 if(WIN32)
     add_executable(Oblivion WIN32 ${Oblivion_SOURCES} ${CMAKE_SOURCE_DIR}/build/link/Oblivion.res)
+elseif(IOS)
+    # The touch controls (UIKit, Objective-C++), built apart: Win32Compat.h's names clash with the system headers.
+    add_library(IosPort STATIC ${SRC}/Port/iOS/TouchControls.mm ${SRC}/Port/iOS/IosPaths.mm)
+    target_include_directories(IosPort PRIVATE ${SRC} ${SDL2_INCLUDE_DIRS})
+    target_compile_options(IosPort PRIVATE -fobjc-arc -fno-exceptions -Werror=return-type)
+    list(APPEND TES4_LIBS IosPort)
+    add_executable(Oblivion MACOSX_BUNDLE ${Oblivion_SOURCES})
 else()
     add_executable(Oblivion ${Oblivion_SOURCES})
 endif()
@@ -270,6 +302,32 @@ elseif(APPLE)
         target_link_libraries(Oblivion PRIVATE ${TES4_STATIC_DEPS}/lib/libglslang-all.a)
     endif()
     target_link_options(Oblivion PRIVATE -Wl,@${CMAKE_BINARY_DIR}/macho_aliases.txt -Wl,-dead_strip)
+endif()
+if(IOS)
+    # SDL2 starts UIKit the pre-scene way, which an app built against the iOS 27 SDK may no longer do (UIKit stops it
+    # at launch): the binary records the iOS 18 SDK, under which UIKit keeps that path.
+    if(TES4_IOS_SDK STREQUAL "iphonesimulator")
+        target_link_options(Oblivion PRIVATE -Wl,-platform_version,ios-simulator,${CMAKE_OSX_DEPLOYMENT_TARGET},18.5)
+    else()
+        target_link_options(Oblivion PRIVATE -Wl,-platform_version,ios,${CMAKE_OSX_DEPLOYMENT_TARGET},18.5)
+    endif()
+    set(TES4_IOS_VERSION "0.1.0" CACHE STRING "CFBundleShortVersionString")
+    set(TES4_IOS_BUNDLE_ID "io.github.viblivion" CACHE STRING "bundle identifier (installing re-signs it under the player's own)")
+    set_target_properties(Oblivion PROPERTIES
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/toolchain/ios/Info.plist.in
+        MACOSX_BUNDLE_GUI_IDENTIFIER ${TES4_IOS_BUNDLE_ID}
+        MACOSX_BUNDLE_BUNDLE_VERSION ${TES4_IOS_VERSION}
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${TES4_IOS_VERSION})
+    # Into the .app: MoltenVK (PlatformSDL.cpp loads it), the controller glyphs, the icon and the ini preset.
+    add_custom_command(TARGET Oblivion POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/toolchain/glyphs $<TARGET_BUNDLE_DIR:Oblivion>/Glyphs
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${TES4_STATIC_DEPS}/MoltenVK.framework
+                $<TARGET_BUNDLE_DIR:Oblivion>/Frameworks/MoltenVK.framework
+        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/toolchain/ios/preset.txt $<TARGET_BUNDLE_DIR:Oblivion>/preset.txt
+        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/toolchain/ios/AppIcon.png $<TARGET_BUNDLE_DIR:Oblivion>/AppIcon60x60@3x.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/toolchain/ios/AppIcon.png $<TARGET_BUNDLE_DIR:Oblivion>/AppIcon76x76@2x~ipad.png
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${TES4_STATIC_DEPS}/licenses $<TARGET_BUNDLE_DIR:Oblivion>/licenses)
+elseif(APPLE)
     # FFmpeg's dylibs (install names @rpath) go next to the binary.
     set_target_properties(Oblivion PROPERTIES INSTALL_RPATH "@executable_path" BUILD_WITH_INSTALL_RPATH ON)
     file(GLOB TES4_FFMPEG_SOS ${FFMPEG_DIR}/lib/*.*.dylib)
@@ -331,12 +389,16 @@ else()
     add_custom_command(TARGET Oblivion POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TES4_FFMPEG_SOS} $<TARGET_FILE_DIR:Oblivion>)
 endif()
-if(NOT NX)
+if(NOT NX AND NOT IOS)   # iOS: in the .app
     # Controller prompt glyphs (GamepadUI::GlyphTexture) beside the binary; the Switch carries them in romfs.
     # Its own target, so new glyphs are copied without the binary relinking.
     add_custom_target(glyphs ALL
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/toolchain/glyphs $<TARGET_FILE_DIR:Oblivion>/Glyphs
         DEPENDS Oblivion)
+endif()
+
+if(IOS)
+    return()   # shader_precompile is a tool for the build machine; the Mac or PC that installs the app can bring VkShaders
 endif()
 
 # Build-time SPIR-V of the game's shader packages into VkShaders next to the binary, as build_x64.py does, so a first
