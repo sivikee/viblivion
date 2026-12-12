@@ -1,7 +1,7 @@
 // OblivionLauncher64: the original game's launcher, for Linux and macOS, with Play, Install from GOG and Exit.
 //
-//   OblivionLauncher64 [setup_*.exe]                    the launcher window; given an installer (or one dropped on
-//                                                       the launcher), it starts installing it
+//   OblivionLauncher64 [setup_*.exe]                    the launcher; given an installer (or one dropped on the
+//                                                       window), it starts installing it
 //   OblivionLauncher64 --install setup_*.exe [--dest DIR] [--force]
 //   OblivionLauncher64 --check setup_*.exe             tests the installer's files against their checksums
 //   OblivionLauncher64 --parts setup_*.exe             checks the .bin parts are beside it
@@ -9,9 +9,10 @@
 //
 // It sits beside Oblivion64, and that folder is the game folder. Its art is the original launcher's, read at run time
 // from the player's own OblivionLauncher.exe (its 640x480 background and button bitmaps) with LauncherMusic.wav, so
-// none of the game's art is in this repository; before the game is installed it draws a plain frame until Install
-// from GOG has pulled those two files out of the installer. "Install from GOG" has no original bitmap and is drawn
-// in Uncial Antiqua (toolchain/tools/get_deps.py), embedded at build time.
+// none of the game's art is in this repository. Before the game is installed there is no such file: the launcher
+// opens as a small dialog with Install from GOG and Exit, which, once the installer is picked, unpacks those two
+// files first and then becomes the launcher, where the game itself unpacks. "Install from GOG" has no original
+// bitmap and is drawn in Uncial Antiqua (toolchain/tools/get_deps.py), embedded at build time.
 #include "GogInstall.h"
 
 #include <SDL.h>
@@ -51,6 +52,8 @@ const int kBackground = 257, kPlay[3] = {273, 274, 275}, kExit[3] = {266, 267, 2
 const int kColumnX = 302, kPlayY = 103, kExitY = 342;
 // The three entries, in the middle of that column at the original's spacing.
 const int kRowY[3] = {182, 222, 262};
+// The dialog before the game is installed.
+const int kDialogWidth = 460, kDialogHeight = 200;
 
 std::string GameDir()
 {
@@ -279,12 +282,28 @@ public:
 
     void StartInstall(const std::string& akInstaller) { BeginInstall(akInstaller); }
 
+    // The dialog until OblivionLauncher.exe's art is in, then the launcher.
+    bool Dialog() const { return kArt.count(kBackground) == 0; }
+    int Width() const { return Dialog() ? kDialogWidth : kWidth; }
+    int Height() const { return Dialog() ? kDialogHeight : kHeight; }
+
     void Layout()
     {
         kButtons.clear();
         const bool bArt = kArt.count(kBackground) != 0;
         const bool bWorking = eState == State::Working;
-        if (bWorking)
+        Resize();
+        if (Dialog())
+        {
+            if (bWorking)
+                kButtons.push_back({Action::Cancel, "Cancel", nullptr, {150, 142, 160, 40}, !kJob.bCancel});
+            else
+            {
+                kButtons.push_back({Action::Install, "Install from GOG", nullptr, {20, 118, 250, 40}, true});
+                kButtons.push_back({Action::Exit, "Exit", nullptr, {290, 118, 150, 40}, true});
+            }
+        }
+        else if (bWorking)
             kButtons.push_back({Action::Cancel, "Cancel", nullptr, {kColumnX, kRowY[2] + 40, 250, 40}, !kJob.bCancel});
         else
         {
@@ -301,14 +320,16 @@ public:
     {
         SDL_SetRenderDrawColor(pRenderer, kParchment.r, kParchment.g, kParchment.b, 255);
         SDL_RenderClear(pRenderer);
-        if (kArt.count(kBackground))
-            Blit(Art(kBackground), {0, 0, kWidth, kHeight});
+        if (Dialog())
+            DrawDialog();
         else
-            DrawPlainFrame();
-        if (eState == State::Working)
-            DrawProgress();
-        else if (!kNote.empty())
-            DrawText(kNote, 15, kInk, 427, kRowY[2] + 52, true);
+        {
+            Blit(Art(kBackground), {0, 0, kWidth, kHeight});
+            if (eState == State::Working)
+                DrawProgress(427, kRowY[0] - 8, {kColumnX + 15, kRowY[1] + 6, 220, 18});
+            else if (!kNote.empty())
+                DrawText(kNote, 15, kInk, 427, kRowY[2] + 52, true);
+        }
         for (size_t i = 0; i < kButtons.size(); ++i)
             DrawButton(kButtons[i], (int)i == iSelected);
         SDL_RenderPresent(pRenderer);
@@ -318,8 +339,11 @@ public:
     {
         for (const std::string& s : kJob.TakeLog())
             printf("%s\n", s.c_str());
-        if (bArtReady.exchange(false))   // the worker pulled the art out of the installer
+        // The worker pulled the art out of the installer; the dialog stays a moment so "Unpacking the launcher" can
+        // be read (it takes well under a second).
+        if (bArtReady && SDL_GetTicks() - uiInstallStart >= 1200 && bArtReady.exchange(false))
         {
+            bUnpackingArt = false;
             LoadArt(kTemp);
             StartMusic(kTemp);
             Layout();
@@ -328,6 +352,7 @@ public:
         {
             kWorker.join();
             eState = State::Menu;
+            bUnpackingArt = false;
             bWorkerDone = false;
             if (kError.empty())
             {
@@ -418,10 +443,13 @@ private:
     std::vector<Button> kButtons;
     int iSelected = 0;
     State eState = State::Menu;
+    int iShownWidth = 0, iShownHeight = 0;
+    Uint32 uiInstallStart = 0;
     std::string kNote, kError, kTemp;
     gog::Job kJob;
     std::thread kWorker;
     std::atomic<bool> bWorkerDone{false}, bArtReady{false};
+    std::atomic<bool> bUnpackingArt{false};   // the dialog's step: OblivionLauncher.exe out of the installer
     SDL_AudioDeviceID uiAudio = 0;
     Uint8* pMusic = nullptr;
     Uint32 uiMusicLen = 0;
@@ -559,15 +587,34 @@ private:
         SDL_RenderFillRect(pRenderer, &r);
     }
 
-    // Before the game (and its OblivionLauncher.exe) is in: parchment in a leather-brown frame.
-    void DrawPlainFrame()
+    // Before the game (and its OblivionLauncher.exe) is in: parchment with a thin dark edge.
+    void DrawDialog()
     {
-        Fill({0, 0, kWidth, kHeight}, {92, 58, 30, 255});
-        Fill({8, 8, kWidth - 16, kHeight - 16}, {121, 79, 43, 255});
-        Fill({40, 40, kWidth - 80, kHeight - 80}, {81, 45, 23, 255});
-        Fill({43, 43, kWidth - 86, kHeight - 86}, kParchment);
-        DrawText("Oblivion", 46, kInk, 175, 190, true);
-        DrawText("viblivion", 18, kFaded, 175, 248, true);
+        Fill({0, 0, kDialogWidth, kDialogHeight}, {81, 45, 23, 255});
+        Fill({2, 2, kDialogWidth - 4, kDialogHeight - 4}, kParchment);
+        if (eState == State::Working)
+        {
+            DrawProgress(kDialogWidth / 2, 34, {50, 86, kDialogWidth - 100, 18},
+                         bUnpackingArt ? "Unpacking the launcher..." : nullptr);
+            return;
+        }
+        DrawText("Oblivion is not installed here", 24, kInk, kDialogWidth / 2, 30, true);
+        DrawText(kNote.empty() ? "Install it from GOG's offline installer." : kNote, 15, kFaded, kDialogWidth / 2, 70,
+                 true);
+    }
+
+    // The window's size follows the mode: the dialog, or the launcher at the original's 640x480.
+    void Resize()
+    {
+        if (iShownWidth == Width() && iShownHeight == Height())
+            return;
+        iShownWidth = Width();
+        iShownHeight = Height();
+        if (!pWindow)
+            return;
+        SDL_SetWindowSize(pWindow, iShownWidth, iShownHeight);
+        SDL_SetWindowPosition(pWindow, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        SDL_RenderSetLogicalSize(pRenderer, iShownWidth, iShownHeight);
     }
 
     // The original's boxed (selected) look: a white box with a thin top edge, a dark border and a brown shadow.
@@ -603,12 +650,12 @@ private:
         DrawText(b.kLabel, fPx, b.bEnabled ? kInk : kFaded, cx, cy - 18, true);
     }
 
-    void DrawProgress()
+    // The job's stage and progress, or apStage with a bar that only moves.
+    void DrawProgress(int cx, int iStageY, SDL_Rect kBar, const char* apStage = nullptr)
     {
-        float f = kJob.fProgress;
-        std::string kStage = kJob.Stage();
-        DrawText(kStage.empty() ? "Starting..." : kStage, 16, kInk, 427, kRowY[0] - 8, true);
-        SDL_Rect kBar = {kColumnX + 15, kRowY[1] + 6, 220, 18};
+        float f = apStage ? -1.f : kJob.fProgress.load();
+        std::string kStage = apStage ? apStage : kJob.Stage();
+        DrawText(kStage.empty() ? "Starting..." : kStage, 16, kInk, cx, iStageY, true);
         Fill({kBar.x - 2, kBar.y - 2, kBar.w + 4, kBar.h + 4}, {62, 41, 14, 255});
         Fill(kBar, {214, 194, 156, 255});
         if (f >= 0)
@@ -618,7 +665,7 @@ private:
             Fill({kBar.x, kBar.y, w, kBar.h / 3}, {196, 92, 38, 255});
             char ac[16];
             snprintf(ac, sizeof(ac), "%d%%", (int)(std::min(1.f, f) * 100));
-            DrawText(ac, 22, kInk, 427, kRowY[1] + 30, true);
+            DrawText(ac, 22, kInk, cx, kBar.y + 24, true);
         }
         else
         {
@@ -730,6 +777,10 @@ private:
         eState = State::Working;
         Layout();
         iSelected = 0;
+        uiInstallStart = SDL_GetTicks();
+        bUnpackingArt = bNeedArt;
+        if (bNeedArt)
+            kJob.SetStage("Unpacking the launcher...");
         kWorker = std::thread([this, akInstaller, bNeedArt] {
             try
             {
@@ -739,9 +790,12 @@ private:
                     {
                         gog::ExtractLauncherFiles(akInstaller, kTemp, kJob);
                         bArtReady = true;
+                        kJob.fProgress = -1.f;
+                        kJob.SetStage("Opening the installer...");
                     }
                     catch (const gog::Failure& e)
                     {
+                        bUnpackingArt = false;   // the game installs in the dialog, then
                         if (kJob.bCancel)
                             throw;
                         kJob.Log(std::string("No launcher art from the installer: ") + e.what());
@@ -820,7 +874,7 @@ int RunWindow(const std::string& akInstaller)
         return 1;
     }
     SDL_Window* pWindow = SDL_CreateWindow("Oblivion", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, kWidth, kHeight,
-                                           SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALLOW_HIGHDPI);
+                                           SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_HIDDEN);
     SDL_Renderer* pRenderer = pWindow ? SDL_CreateRenderer(pWindow, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC)
                                       : nullptr;
     if (!pRenderer && pWindow)
@@ -831,7 +885,6 @@ int RunWindow(const std::string& akInstaller)
         SDL_Quit();
         return 1;
     }
-    SDL_RaiseWindow(pWindow);   // in front even when started from a terminal
     int iPixels = kWidth;
     SDL_GetRendererOutputSize(pRenderer, &iPixels, nullptr);
     SDL_RenderSetLogicalSize(pRenderer, kWidth, kHeight);
@@ -840,7 +893,10 @@ int RunWindow(const std::string& akInstaller)
         Launcher kLauncher(pRenderer, std::max(1.f, (float)iPixels / kWidth));
         kLauncher.pWindow = pWindow;
         SDL_SetWindowHitTest(pWindow, &Launcher::HitTest, &kLauncher);
-        kLauncher.Start();
+        kLauncher.Start();   // sizes the window: the dialog or the launcher
+        kLauncher.Draw();
+        SDL_ShowWindow(pWindow);
+        SDL_RaiseWindow(pWindow);   // in front even when started from a terminal
         if (!akInstaller.empty())
         {
             kLauncher.Draw();
@@ -868,7 +924,7 @@ int RunWindow(const std::string& akInstaller)
     return 0;
 }
 
-// Draws the menu into a BMP with SDL's software renderer: no window or display needed.
+// Draws the window (the dialog or the launcher) into a BMP with SDL's software renderer: no display needed.
 int Render(const std::string& akOut)
 {
     SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, kWidth, kHeight, 32, SDL_PIXELFORMAT_RGBA32);
@@ -878,14 +934,22 @@ int Render(const std::string& akOut)
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
+    int w = kWidth, h = kHeight;
     {
         Launcher kLauncher(r, 1.f);
         setenv("VIBLIVION_LAUNCHER_MUTE", "1", 0);
         kLauncher.Start();
         kLauncher.Draw();
+        w = kLauncher.Width();
+        h = kLauncher.Height();
     }
     SDL_DestroyRenderer(r);
-    int iResult = SDL_SaveBMP(s, akOut.c_str());
+    SDL_Surface* kOut = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA32);
+    SDL_Rect kArea = {0, 0, w, h};
+    int iResult = kOut ? SDL_BlitSurface(s, &kArea, kOut, nullptr) : -1;
+    if (!iResult)
+        iResult = SDL_SaveBMP(kOut, akOut.c_str());
+    SDL_FreeSurface(kOut);
     SDL_FreeSurface(s);
     if (iResult)
         fprintf(stderr, "SDL: %s\n", SDL_GetError());

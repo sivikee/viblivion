@@ -1,6 +1,6 @@
 # Tests OblivionLauncher64 (src/Launcher): Install from GOG against a stand-in innoextract that lays files out as
 # GOG's Oblivion installer does (Data/ at the root, __support/1 and 2, tmp/, commonappdata/), the window drawn with
-# the original launcher's art from a stand-in OblivionLauncher.exe, and that package_release.py ships the binary.
+# the original launcher's art from a stand-in OblivionLauncher.exe (and the dialog before the game is installed), and that package_release.py ships the binary.
 #
 #   python3 -I toolchain/tests/launcher_test.py [-v]      LAUNCHER=path/to/OblivionLauncher64 (default build/launcher)
 #
@@ -226,20 +226,22 @@ def bmp_pixel(data, x, y):
 
 
 class Window(Base):
-    def render(self, folder):
+    def render(self, folder, size=(640, 480)):
         shutil.copy2(LAUNCHER, folder)
         out = os.path.join(folder, 'out.bmp')
         r = subprocess.run([os.path.join(folder, 'OblivionLauncher64'), '--render', out], capture_output=True, text=True,
                            env=dict(self.env, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy'), timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         data = read(out, 'rb')
-        self.assertEqual(struct.unpack_from('<ii', data, 18), (640, 480))
+        self.assertEqual(struct.unpack_from('<ii', data, 18), size)
         return data
 
-    def test_plain_frame_before_the_game(self):
+    def test_dialog_before_the_game(self):
         folder = os.path.join(self.tmp, 'plain')
         os.makedirs(folder)
-        self.assertEqual(bmp_pixel(self.render(folder), 100, 400), (233, 215, 179))   # parchment
+        data = self.render(folder, (460, 200))   # Install from GOG and Exit, without the original's art
+        self.assertEqual(bmp_pixel(data, 0, 0), (81, 45, 23))        # its edge
+        self.assertEqual(bmp_pixel(data, 8, 190), (233, 215, 179))   # parchment
 
     def test_original_art(self):
         folder = os.path.join(self.tmp, 'art')
