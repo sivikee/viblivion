@@ -317,12 +317,25 @@ static const CGFloat kStickRadius = 64;
         self.frame = pParent.bounds;
 }
 
+// The controls hide (a menu opened, often by a touch still on Menu): their fingers are forgotten, so the virtual pad
+// lets go of everything they held too, or a button stays down when play comes back.
 - (void)releaseAll
 {
     [m_pTouches removeAllObjects];
     m_pStickTouch = m_pLookTouch = nil;
     for (int i = 0; i < m_iControls; ++i)
         m_akControls[i].iTouches = 0;
+    if (g_pPad)
+    {
+        for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; ++b)
+            SDL_JoystickSetVirtualButton(g_pPad, b, 0);
+        SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_LEFTX, 0);
+        SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_LEFTY, 0);
+        SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_RIGHTX, 0);
+        SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_RIGHTY, 0);
+        SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768);
+        SDL_JoystickSetVirtualAxis(g_pPad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -32768);
+    }
     [self setNeedsDisplay];
 }
 
