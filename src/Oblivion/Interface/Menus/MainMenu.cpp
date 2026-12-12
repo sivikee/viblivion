@@ -85,7 +85,12 @@ void MainMenu::AttachTileByID(SInt32 aiID, Tile* apTile)
     else if (aiID == 6)
         pCreditsButton = apTile;
     else if (aiID == 7)
+    {
         pQuitButton = apTile;
+#ifdef TES4_IOS // iOS apps don't quit themselves
+        apTile->Set(Tile::eVisible, 1.0f);   // &false;
+#endif
+    }
     else if (aiID == 8)
         pBackdrop = apTile;
 }
@@ -119,6 +124,9 @@ void MainMenu::DoClick(SInt32 aiID, Tile* apTarget)
         CreditsMenu::Create();
         break;
     case 7:
+#ifdef TES4_IOS // no Quit on iOS (its button is hidden)
+        break;
+#endif
         DoLeave(aiID, apTarget);
         bBusy = true;
         Interface::CreateMessageMenu(sExitGameQuestion.uValue.str, ClickButtonCancel, 1, sExitGameAffirm.uValue.str, sCancel.uValue.str, 0);

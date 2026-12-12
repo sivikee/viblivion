@@ -102,6 +102,9 @@ else()
     # The vcprojs' WIN32 (cmake_sources.py drops it with _WIN32): Gamebryo then takes its Windows paths, which
     # Win32Compat.h covers; its other branches were never built. _WIN32 stays undefined.
     list(APPEND TES4_DEFINES WIN32)
+    if(IOS)
+        list(APPEND TES4_DEFINES TES4_IOS)   # iOS apps don't quit themselves: no Exit in the menus
+    endif()
     # OPENAL_INCLUDE_DIR ends in AL/ (FindOpenAL); the code includes <AL/al.h>.
     get_filename_component(TES4_OPENAL_PARENT ${OPENAL_INCLUDE_DIR} DIRECTORY)
     list(APPEND TES4_INCLUDES ${SDL2_INCLUDE_DIRS} ${OPENAL_INCLUDE_DIR} ${TES4_OPENAL_PARENT})
