@@ -222,6 +222,210 @@ struct Font
     }
 };
 
+// --- The loading bar ---------------------------------------------------------------------------------------------
+//
+// The game's loading bar, which is its skill ribbon: a brass medallion on a wax splash, a tan track with an olive
+// edge and a shadow, a red fill and a small gold ring at the fill's end. Painted here in its 218x43 size (none of the
+// game's textures are used), at the display's pixel scale.
+
+const int kRibbonWidth = 218, kRibbonHeight = 43;
+const float kTrackX0 = 19, kTrackX1 = 211, kTrackY0 = 14, kTrackY1 = 26;   // the fill's area
+const int kSliderWidth = 12, kSliderHeight = 23;
+
+struct Rgba { float r, g, b, a; };
+
+float Clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+float Mix(float a, float b, float t) { return a + (b - a) * t; }
+Rgba Mix(Rgba a, Rgba b, float t) { return {Mix(a.r, b.r, t), Mix(a.g, b.g, t), Mix(a.b, b.b, t), Mix(a.a, b.a, t)}; }
+float Hash(int i)
+{
+    uint32_t x = (uint32_t)i * 2654435761u;
+    x ^= x >> 15;
+    x *= 2246822519u;
+    x ^= x >> 13;
+    return (x & 0xffff) / 65535.f;
+}
+float Noise(float x)   // smooth 1D value noise, 0..1
+{
+    int i = (int)std::floor(x);
+    float t = x - i;
+    t = t * t * (3 - 2 * t);
+    return Mix(Hash(i), Hash(i + 1), t);
+}
+
+// An RGBA picture in logical units, painted layer by layer with coverage-based antialiasing.
+class Canvas
+{
+public:
+    Canvas(int aiWidth, int aiHeight, float afScale)
+        : fScale(afScale), w((int)std::ceil(aiWidth * afScale)), h((int)std::ceil(aiHeight * afScale)),
+          kPixels((size_t)w * h, Rgba{0, 0, 0, 0})
+    {
+    }
+    // Coverage of a shape at signed distance d (logical units, negative inside).
+    float Cover(float d) const { return Clamp01(0.5f - d * fScale); }
+
+    // fn(u, v) gives a colour and its coverage (alpha) at the logical point (u, v), laid over what is there.
+    template <class Fn> void Paint(Fn fn)
+    {
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                Rgba c = fn((x + 0.5f) / fScale, (y + 0.5f) / fScale);
+                if (c.a <= 0)
+                    continue;
+                Rgba& d = kPixels[(size_t)y * w + x];
+                float a = c.a + d.a * (1 - c.a);
+                d = {(c.r * c.a + d.r * d.a * (1 - c.a)) / a, (c.g * c.a + d.g * d.a * (1 - c.a)) / a,
+                     (c.b * c.a + d.b * d.a * (1 - c.a)) / a, a};
+            }
+    }
+
+    SDL_Texture* Upload(SDL_Renderer* apRenderer) const
+    {
+        SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA32);
+        if (!s)
+            return nullptr;
+        for (int y = 0; y < h; ++y)
+        {
+            uint8_t* row = (uint8_t*)s->pixels + y * s->pitch;
+            for (int x = 0; x < w; ++x)
+            {
+                const Rgba& c = kPixels[(size_t)y * w + x];
+                row[x * 4 + 0] = (uint8_t)std::lround(Clamp01(c.r / 255) * 255);
+                row[x * 4 + 1] = (uint8_t)std::lround(Clamp01(c.g / 255) * 255);
+                row[x * 4 + 2] = (uint8_t)std::lround(Clamp01(c.b / 255) * 255);
+                row[x * 4 + 3] = (uint8_t)std::lround(Clamp01(c.a) * 255);
+            }
+        }
+        SDL_Texture* t = SDL_CreateTextureFromSurface(apRenderer, s);
+        if (t)
+            SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+        SDL_FreeSurface(s);
+        return t;
+    }
+
+    const float fScale;
+    const int w, h;
+
+private:
+    std::vector<Rgba> kPixels;
+};
+
+float Box(float u, float v, float x0, float y0, float x1, float y1)   // signed distance to a rectangle
+{
+    float dx = std::max(x0 - u, u - x1), dy = std::max(y0 - v, v - y1);
+    return dx > 0 && dy > 0 ? std::sqrt(dx * dx + dy * dy) : std::max(dx, dy);
+}
+float Ellipse(float u, float v, float cx, float cy, float rx, float ry)
+{
+    float x = (u - cx) / rx, y = (v - cy) / ry;
+    return (std::sqrt(x * x + y * y) - 1) * std::min(rx, ry);
+}
+
+const float kMedallionX = 14.f, kMedallionY = 20.f, kMedallionRx = 10.5f, kMedallionRy = 8.3f;
+
+// The empty ribbon: splash, shadow and track.
+SDL_Texture* PaintTrack(SDL_Renderer* apRenderer, float afScale)
+{
+    Canvas c(kRibbonWidth, kRibbonHeight, afScale);
+    const float mx = kMedallionX, my = kMedallionY;
+    // The wax splash behind the medallion: a ragged blob and a few drops.
+    c.Paint([&](float u, float v) {
+        float sx = mx - 1, sy = my + 2.5f;   // a little below and left of the medallion
+        float a = std::atan2(v - sy, u - sx), d = std::hypot(u - sx, (v - sy) * 0.85f);
+        float r = 12.5f + 2.2f * std::sin(5 * a + 0.7f) + 1.4f * std::sin(11 * a + 2.f) + 0.8f * std::sin(17 * a);
+        float k = c.Cover(d - r);
+        static const float kDrops[][3] = {{2.5f, 11, 1.4f}, {25.5f, 33, 1.7f}, {6, 38, 1.2f}, {21, 6.5f, 1.2f},
+                                          {1.2f, 28, 1.0f}, {17, 40, 0.9f}, {27, 29, 0.8f}};
+        for (const auto& p : kDrops)
+            k = std::max(k, c.Cover(std::hypot(u - p[0], v - p[1]) - p[2]));
+        float n = Noise(u * 0.9f + 3) * Noise(v * 0.8f + 11);
+        return Rgba{Mix(150, 182, n), Mix(80, 110, n), Mix(62, 88, n), k * (0.62f + 0.3f * n)};
+    });
+    // The shadow under the track, fading downwards and towards its right end.
+    c.Paint([&](float u, float v) {
+        float t = Clamp01((v - kTrackY1 - 0.5f) / 5.5f), e = Clamp01((206 - u) / 40) * Clamp01((u - 22) / 4);
+        return Rgba{70, 34, 24, v > kTrackY1 ? 0.5f * (1 - t) * (1 - t) * e : 0};
+    });
+    // The track: an olive edge, then tan with lighter streaks.
+    c.Paint([&](float u, float v) {
+        return Rgba{120, 110, 72, c.Cover(Box(u, v, kTrackX0 - 1, kTrackY0 - 1, kTrackX1 + 1, kTrackY1 + 1))};
+    });
+    c.Paint([&](float u, float v) {
+        float t = 0.35f + 0.45f * Noise(u * 0.06f + 5) + 0.2f * Noise(u * 0.25f + 40);
+        Rgba k = Mix(Rgba{184, 156, 100, 1}, Rgba{244, 224, 162, 1}, Clamp01(t));
+        if (v < kTrackY0 + 1.2f)
+            k = Mix(k, Rgba{150, 134, 92, 1}, 0.6f);   // the edge's inner lip
+        else if (v > kTrackY1 - 1.5f)
+            k = Mix(k, Rgba{160, 138, 90, 1}, 0.5f);
+        k.a = c.Cover(Box(u, v, kTrackX0, kTrackY0, kTrackX1, kTrackY1));
+        return k;
+    });
+    return c.Upload(apRenderer);
+}
+
+// The medallion at the track's start, over the fill: a dark rim, a brass disc lit from the top left, an amber stone.
+SDL_Texture* PaintMedallion(SDL_Renderer* apRenderer, float afScale)
+{
+    Canvas c(kRibbonWidth, kRibbonHeight, afScale);
+    const float mx = kMedallionX, my = kMedallionY;
+    const float rx = kMedallionRx, ry = kMedallionRy;
+    c.Paint([&](float u, float v) { return Rgba{52, 34, 10, c.Cover(Ellipse(u, v, mx, my, rx + 1, ry + 1))}; });
+    c.Paint([&](float u, float v) {
+        float l = Clamp01(0.5f - ((u - mx) * 0.6f + (v - my) * 0.8f) / 18);
+        Rgba k = Mix(Rgba{165, 110, 34, 1}, Rgba{252, 220, 128, 1}, l);
+        k.a = c.Cover(Ellipse(u, v, mx, my, rx, ry));
+        return k;
+    });
+    c.Paint([&](float u, float v) { return Rgba{96, 52, 10, c.Cover(Ellipse(u, v, mx, my, 7.4f, 5.0f))}; });
+    c.Paint([&](float u, float v) {
+        float l = Clamp01(0.75f - (v - my + 4) / 9);
+        Rgba k = Mix(Rgba{160, 84, 16, 1}, Rgba{238, 160, 46, 1}, l);
+        k.a = c.Cover(Ellipse(u, v, mx, my, 6.3f, 4.0f));
+        return k;
+    });
+    c.Paint([&](float u, float v) {   // the stone's glint
+        return Rgba{255, 236, 190, 0.8f * c.Cover(Ellipse(u, v, mx - 2.2f, my - 1.8f, 2.2f, 1.0f))};
+    });
+    return c.Upload(apRenderer);
+}
+
+// The red fill, the full length of the track; drawn cropped to the progress.
+SDL_Texture* PaintFill(SDL_Renderer* apRenderer, float afScale)
+{
+    Canvas c(kRibbonWidth, kRibbonHeight, afScale);
+    c.Paint([&](float u, float v) {
+        float t = Clamp01((v - kTrackY0) / (kTrackY1 - kTrackY0));
+        Rgba k = Mix(Rgba{224, 92, 80, 1}, Rgba{148, 40, 36, 1}, t);
+        if (v > kTrackY0 + 6.5f && v < kTrackY0 + 8.5f)
+            k = Mix(k, Rgba{120, 30, 28, 1}, 0.25f);   // the ribbon's darker band
+        float n = 0.9f + 0.2f * Noise(u * 0.18f + 7);
+        k = {k.r * n, k.g * n, k.b * n, c.Cover(Box(u, v, kTrackX0, kTrackY0, kTrackX1, kTrackY1))};
+        return k;
+    });
+    return c.Upload(apRenderer);
+}
+
+// The gold ring at the fill's end.
+SDL_Texture* PaintSlider(SDL_Renderer* apRenderer, float afScale)
+{
+    Canvas c(kSliderWidth, kSliderHeight, afScale);
+    c.Paint([&](float u, float v) { return Rgba{30, 18, 6, c.Cover(Box(u, v, 3, 1.5f, 9, 21.5f) - 1)}; });
+    c.Paint([&](float u, float v) {
+        float t = Clamp01((v - 2) / 19);
+        Rgba k = t < 0.25f ? Mix(Rgba{255, 246, 214, 1}, Rgba{246, 176, 60, 1}, t / 0.25f)
+                           : Mix(Rgba{236, 150, 40, 1}, Rgba{110, 54, 10, 1}, (t - 0.25f) / 0.75f);
+        if (std::fabs(v - 11.5f) < 0.8f || std::fabs(v - 15.5f) < 0.8f)
+            k = Mix(k, Rgba{40, 22, 6, 1}, 0.7f);   // the ring's grooves
+        float side = std::fabs(u - 6) / 2.6f;
+        k = Mix(k, Rgba{60, 32, 8, 1}, Clamp01(side * side * 0.6f));
+        k.a = c.Cover(Box(u, v, 4, 2.5f, 8, 20.5f) - 0.5f);
+        return k;
+    });
+    return c.Upload(apRenderer);
+}
+
 // --- Window ----------------------------------------------------------------------------------------------------
 
 struct Texture
@@ -260,6 +464,10 @@ public:
             kWorker.join();
         }
         DropArt();
+        kTrack.Reset();
+        kFill.Reset();
+        kMedallion.Reset();
+        kSlider.Reset();
         for (auto& kv : kText)
             kv.second.Reset();
         if (uiAudio)
@@ -326,7 +534,7 @@ public:
         {
             Blit(Art(kBackground), {0, 0, kWidth, kHeight});
             if (eState == State::Working)
-                DrawProgress(427, kRowY[0] - 8, {kColumnX + 15, kRowY[1] + 6, 220, 18});
+                DrawProgress(427, kRowY[0] - 8, 427 - kRibbonWidth / 2, kRowY[1] - 10);
             else if (!kNote.empty())
                 DrawText(kNote, 15, kInk, 427, kRowY[2] + 52, true);
         }
@@ -444,6 +652,7 @@ private:
     int iSelected = 0;
     State eState = State::Menu;
     int iShownWidth = 0, iShownHeight = 0;
+    Texture kTrack, kFill, kMedallion, kSlider;   // the loading bar, painted on first use
     Uint32 uiInstallStart = 0;
     std::string kNote, kError, kTemp;
     gog::Job kJob;
@@ -594,7 +803,7 @@ private:
         Fill({2, 2, kDialogWidth - 4, kDialogHeight - 4}, kParchment);
         if (eState == State::Working)
         {
-            DrawProgress(kDialogWidth / 2, 34, {50, 86, kDialogWidth - 100, 18},
+            DrawProgress(kDialogWidth / 2, 30, (kDialogWidth - kRibbonWidth) / 2, 64,
                          bUnpackingArt ? "Unpacking the launcher..." : nullptr);
             return;
         }
@@ -650,29 +859,56 @@ private:
         DrawText(b.kLabel, fPx, b.bEnabled ? kInk : kFaded, cx, cy - 18, true);
     }
 
-    // The job's stage and progress, or apStage with a bar that only moves.
-    void DrawProgress(int cx, int iStageY, SDL_Rect kBar, const char* apStage = nullptr)
+    // The job's stage over the game's loading bar (its top left at x, y) and the percentage under it; or apStage,
+    // with a stretch of fill that sweeps along the bar.
+    void DrawProgress(int cx, int iStageY, int x, int y, const char* apStage = nullptr)
     {
         float f = apStage ? -1.f : kJob.fProgress.load();
         std::string kStage = apStage ? apStage : kJob.Stage();
         DrawText(kStage.empty() ? "Starting..." : kStage, 16, kInk, cx, iStageY, true);
-        Fill({kBar.x - 2, kBar.y - 2, kBar.w + 4, kBar.h + 4}, {62, 41, 14, 255});
-        Fill(kBar, {214, 194, 156, 255});
-        if (f >= 0)
+        if (!kTrack.p)
         {
-            int w = (int)std::lround(kBar.w * std::min(1.f, f));
-            Fill({kBar.x, kBar.y, w, kBar.h}, {150, 52, 22, 255});            // the sigil's ember red
-            Fill({kBar.x, kBar.y, w, kBar.h / 3}, {196, 92, 38, 255});
-            char ac[16];
-            snprintf(ac, sizeof(ac), "%d%%", (int)(std::min(1.f, f) * 100));
-            DrawText(ac, 22, kInk, cx, kBar.y + 24, true);
+            auto Make = [&](Texture& t, SDL_Texture* p, int w, int h) {
+                t.p = p;
+                t.w = (int)std::ceil(w * fScale);
+                t.h = (int)std::ceil(h * fScale);
+            };
+            Make(kTrack, PaintTrack(pRenderer, fScale), kRibbonWidth, kRibbonHeight);
+            Make(kFill, PaintFill(pRenderer, fScale), kRibbonWidth, kRibbonHeight);
+            Make(kMedallion, PaintMedallion(pRenderer, fScale), kRibbonWidth, kRibbonHeight);
+            Make(kSlider, PaintSlider(pRenderer, fScale), kSliderWidth, kSliderHeight);
         }
+        // The fill from a to b (logical x within the ribbon), the ring at b.
+        float a = kTrackX0, b;
+        const float fLength = kTrackX1 - kTrackX0;
+        if (f >= 0)
+            b = kTrackX0 + fLength * std::min(1.f, f);
         else
         {
-            int iPhase = (int)(SDL_GetTicks() / 8 % (kBar.w * 2));
-            int x = iPhase < kBar.w ? iPhase : kBar.w * 2 - iPhase;
-            Fill({kBar.x + std::max(0, x - 40), kBar.y, std::min(60, kBar.w - std::max(0, x - 40)), kBar.h},
-                 {150, 52, 22, 255});
+            float t = (SDL_GetTicks() % 2400) / 2400.f;
+            t = t < 0.5f ? t * 2 : 2 - t * 2;   // there and back
+            t = t * t * (3 - 2 * t);
+            b = kTrackX0 + 40 + (fLength - 40) * t;
+            a = b - 40;
+        }
+        Blit(kTrack, {x, y, kRibbonWidth, kRibbonHeight});
+        if (b > a && kFill.p)
+        {
+            SDL_Rect kSrc = {(int)std::lround(a * fScale), 0, (int)std::lround((b - a) * fScale), kFill.h};
+            SDL_FRect kDst = {x + a, (float)y, b - a, (float)kRibbonHeight};
+            SDL_RenderCopyF(pRenderer, kFill.p, &kSrc, &kDst);
+        }
+        Blit(kMedallion, {x, y, kRibbonWidth, kRibbonHeight});
+        if (kSlider.p)
+        {
+            SDL_FRect kDst = {x + b - kSliderWidth / 2.f, y + 8.5f, (float)kSliderWidth, (float)kSliderHeight};
+            SDL_RenderCopyF(pRenderer, kSlider.p, nullptr, &kDst);
+        }
+        if (f >= 0)
+        {
+            char ac[16];
+            snprintf(ac, sizeof(ac), "%d%%", (int)(std::min(1.f, f) * 100));
+            DrawText(ac, 22, kInk, cx, y + kRibbonHeight - 2, true);
         }
     }
 
