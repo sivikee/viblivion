@@ -75,6 +75,14 @@ namespace
     };
 }
 
+namespace port
+{
+namespace ios
+{
+    void TouchControlsTick();
+}
+}
+
 @interface VTouchOverlay : UIView
 @end
 
@@ -293,15 +301,20 @@ static const CGFloat kStickRadius = 64;
     }
 }
 
-// Each frame: a resting look finger stops the camera; the controls stay above the views SDL adds later (the Metal
-// view comes with the Vulkan surface).
+// Each frame: a resting look finger stops the camera; the controls stay on top of the window, over the views SDL
+// swaps in (its view controller's view, the Metal view that comes with the Vulkan surface), at the window's size.
 - (void)tick:(CADisplayLink*)apLink
 {
     if (m_pLookTouch && CACurrentMediaTime() - m_fLookMoved > 0.05)
         [self stopLook];
+    port::ios::TouchControlsTick();
     UIView* pParent = self.superview;
-    if (pParent && pParent.subviews.lastObject != self)
+    if (!pParent)
+        return;
+    if (pParent.subviews.lastObject != self)
         [pParent bringSubviewToFront:self];
+    if (!CGRectEqualToRect(self.frame, pParent.bounds))
+        self.frame = pParent.bounds;
 }
 
 - (void)releaseAll
@@ -352,32 +365,89 @@ static const CGFloat kStickRadius = 64;
 }
 @end
 
+namespace port
+{
+    bool InputMenuMode();   // Port/Platform.h (not includable here): a menu, loading screen or movie is up
+}
+
 namespace
 {
     VTouchOverlay* g_pOverlay;
+    UIButton* g_pToggle;   // "Touch controls: On/Off", in the menus
+    NSString* const kEnabledKey = @"TouchControls";
 
-    // Shown with a virtual pad while no other controller is there; hidden without one otherwise.
+    bool Enabled()
+    {
+        NSNumber* p = [[NSUserDefaults standardUserDefaults] objectForKey:kEnabledKey];
+        return p ? p.boolValue : true;
+    }
+
+    void Update();
+
+    void ShowToggleState()
+    {
+        [g_pToggle setTitle:Enabled() ? @"Touch controls: On" : @"Touch controls: Off" forState:UIControlStateNormal];
+        [g_pToggle sizeToFit];
+        CGRect f = g_pToggle.frame;
+        f.size.width += 28;
+        f.size.height = 36;
+        UIView* pParent = g_pToggle.superview;
+        UIEdgeInsets kSafe = pParent.safeAreaInsets;
+        f.origin = CGPointMake(pParent.bounds.size.width - kSafe.right - 16 - f.size.width, kSafe.top + 12);
+        g_pToggle.frame = f;
+    }
+
+    // The virtual pad is there while no other controller is and the controls are on; the controls show in play
+    // only, the toggle in the menus only.
     void Update()
     {
-        bool bShow = GCController.controllers.count == 0;
-        if (bShow == g_bVisible && (g_pPad != nullptr) == bShow)
-            return;
-        g_bVisible = bShow;
-        if (bShow)
-            AttachPad();
-        else
+        bool bNoPad = GCController.controllers.count == 0;
+        bool bPad = bNoPad && Enabled();
+        if (bPad != (g_pPad != nullptr))
         {
-            [g_pOverlay releaseAll];
-            DetachPad();
+            if (bPad)
+                AttachPad();
+            else
+                DetachPad();
+            SDL_Log("Touch controls: %s", bPad ? "on" : (bNoPad ? "off (turned off)" : "off (a game controller is connected)"));
         }
-        g_pOverlay.hidden = !bShow;
+        bool bMenu = port::InputMenuMode();
+        bool bShow = bPad && !bMenu;
+        if (bShow != g_bVisible)
+        {
+            g_bVisible = bShow;
+            if (!bShow)
+                [g_pOverlay releaseAll];
+            g_pOverlay.hidden = !bShow;
+        }
+        g_pToggle.hidden = !(bNoPad && bMenu);
     }
 }
+
+@interface VToggleTarget : NSObject
+@end
+@implementation VToggleTarget
+- (void)toggle:(id)apSender
+{
+    [[NSUserDefaults standardUserDefaults] setBool:!Enabled() forKey:kEnabledKey];
+    ShowToggleState();
+    Update();
+}
+@end
 
 namespace port
 {
 namespace ios
 {
+    // Called each frame from the overlay's display link, which also keeps both views on top of SDL's.
+    void TouchControlsTick()
+    {
+        Update();
+        UIView* pParent = g_pToggle.superview;
+        if (pParent && pParent.subviews.lastObject != g_pToggle)
+            [pParent bringSubviewToFront:g_pToggle];
+    }
+
     void AttachTouchControls(SDL_Window* apWindow)
     {
         if (g_pOverlay)
@@ -386,19 +456,33 @@ namespace ios
         SDL_SysWMinfo kInfo;
         SDL_VERSION(&kInfo.version);
         if (!SDL_GetWindowWMInfo(apWindow, &kInfo) || !kInfo.info.uikit.window)
+        {
+            SDL_Log("Touch controls: no UIKit window (%s)", SDL_GetError());
             return;
-        UIView* pRoot = kInfo.info.uikit.window.rootViewController.view;
-        if (!pRoot)
-            return;
-        g_pOverlay = [[VTouchOverlay alloc] initWithFrame:pRoot.bounds];
-        [pRoot addSubview:g_pOverlay];
+        }
+        // On the window itself: SDL replaces its view controller's view when it sets the window up.
+        UIWindow* pWindow = kInfo.info.uikit.window;
+        g_pOverlay = [[VTouchOverlay alloc] initWithFrame:pWindow.bounds];
+        g_pOverlay.hidden = YES;
+        [pWindow addSubview:g_pOverlay];
+        static VToggleTarget* s_pTarget = [VToggleTarget new];
+        g_pToggle = [UIButton buttonWithType:UIButtonTypeSystem];
+        g_pToggle.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.6];
+        g_pToggle.layer.cornerRadius = 18;
+        g_pToggle.layer.borderWidth = 1;
+        g_pToggle.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.4].CGColor;
+        g_pToggle.tintColor = UIColor.whiteColor;
+        g_pToggle.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+        g_pToggle.hidden = YES;
+        [g_pToggle addTarget:s_pTarget action:@selector(toggle:) forControlEvents:UIControlEventTouchUpInside];
+        [pWindow addSubview:g_pToggle];
+        ShowToggleState();
         for (NSNotificationName n in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification])
             [[NSNotificationCenter defaultCenter] addObserverForName:n object:nil queue:NSOperationQueue.mainQueue
                                                           usingBlock:^(NSNotification*) { Update(); }];
-        g_bVisible = false;
         Update();
-        if (!g_bVisible)
-            g_pOverlay.hidden = YES;
+        SDL_Log("Touch controls: attached (%d game controllers connected, %s)", (int)GCController.controllers.count,
+                Enabled() ? "on" : "turned off");
     }
 
     bool TouchControlsVisible() { return g_bVisible; }

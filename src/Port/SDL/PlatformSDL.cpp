@@ -121,6 +121,9 @@ namespace port
         SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");   // no tilt pad: it would be the game's first joystick
         SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");      // dimmed, and a swipe from the edge needs two
         SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+        // Fingers reach the game as fingers (InputSDL.cpp: the menu cursor goes where they touch), not as SDL's
+        // relative mouse, which would drag the cursor from where it was.
+        SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 #endif
 #ifdef _WIN32
         // Real pixels under display scaling: unaware, Windows reports 1536x864 for a 1080p screen at 125%, which is no

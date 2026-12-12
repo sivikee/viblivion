@@ -2408,6 +2408,13 @@ void Main::OnIdle()
     pControls->Poll(appTimer.fDelta, false, true);
 #else
     pControls->Poll();
+#ifdef TES4_SDL
+    {
+        // The on-screen controls show only in play (Interface::IsInMenuMode, which is inline in its unit).
+        InterfaceManager* pInterface = InterfaceManager::Instance(false, true);
+        port::InputSetMenuMode(!pInterface || pInterface->IsInMenuMode());
+    }
+#endif
 #endif
 #if OBLIVION_VERSION < OBLIVION_1_2_0214
     pModelLoader->PumpQueue();
