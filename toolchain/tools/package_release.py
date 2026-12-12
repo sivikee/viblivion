@@ -10,8 +10,7 @@
 # any other Homebrew dylib the binary links, with install names rewritten to @loader_path.
 # Writes <out>/viblivion-<version>-<platform>.zip (.tar.gz on Linux), laid out to extract straight into the game folder:
 # Oblivion64.exe (Oblivion64 on Linux and macOS), its libraries, VIBLIVION-README.txt and viblivion-licenses/.
-# Linux and macOS also get extract-gog.py (toolchain/tools/gog_extract.py), which installs the game from GOG's
-# offline installer, and macOS a double-clickable "Install from GOG.command" that runs it.
+# Linux and macOS also get OblivionLauncher64 (src/Launcher): Play, Install from GOG and Exit.
 # Windows DLLs go in viblivion/, the only folder besides System32 the exe loads DLLs from.
 import argparse, glob, hashlib, os, re, shutil, subprocess, sys, tarfile, tempfile, urllib.request, zipfile
 
@@ -19,6 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 TC = os.path.join(ROOT, 'toolchain')
 TP = os.path.join(ROOT, 'src', 'ThirdParty')
 PLATFORMS = ('windows-x64', 'linux-x86_64', 'linux-aarch64', 'macos-arm64')
+BINARIES = ('Oblivion64', 'OblivionLauncher64')   # Linux and macOS
 
 # What a player does with the archive, per platform.
 HOW_TO = {
@@ -37,11 +37,11 @@ Needs the original 2006 Oblivion, not Oblivion Remastered.
 
 1. Extract this archive into your Oblivion folder, next to Data:
      tar -xzf viblivion-{version}-{platform}.tar.gz -C /path/to/Oblivion
-2. Run ./Oblivion64 in that folder.
+2. Run ./Oblivion64 in that folder, or ./OblivionLauncher64 for the launcher.
 
-From GOG: extract this archive into an empty folder and run ./extract-gog.py there. Pick the offline installer's
-setup_*.exe (its setup_*-1.bin, -2.bin parts beside it) and it installs the game into that folder. Needs python3
-and innoextract (sudo apt install innoextract, or your distribution's package).
+From GOG: extract this archive into an empty folder, run ./OblivionLauncher64 there and pick Install from GOG, then
+the offline installer's setup_*.exe (its setup_*-1.bin and -2.bin parts beside it). The game goes into that folder;
+then Play. Needs innoextract (sudo apt install innoextract, or your distribution's package).
 
 Saves are the original game's in a Steam install (its Proton prefix), otherwise in the game folder.
 Needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36) and Vulkan 1.2.
@@ -53,11 +53,11 @@ Needs the original 2006 Oblivion, not Oblivion Remastered.
 1. Extract this archive into a folder holding the game's Data.
 2. Run this once in Terminal:
      xattr -dr com.apple.quarantine /path/to/that/folder
-3. Double-click Oblivion64.
+3. Double-click Oblivion64, or OblivionLauncher64 for the launcher.
 
-From GOG: extract this archive into an empty folder, do step 2, then double-click "Install from GOG.command". Pick
-the offline installer's setup_*.exe (its setup_*-1.bin, -2.bin parts beside it) and it installs the game into that
-folder. Needs innoextract: brew install innoextract.
+From GOG: extract this archive into an empty folder, do step 2, double-click OblivionLauncher64 and pick Install from
+GOG, then the offline installer's setup_*.exe (its setup_*-1.bin and -2.bin parts beside it). The game goes into that
+folder; then Play. Needs innoextract: brew install innoextract.
 
 Saves go in the game folder. Needs macOS 13.3 or newer.
 """,
@@ -125,7 +125,7 @@ def bundle_macos(stage, lic):
     copy(moltenvk, os.path.join(stage, 'libvulkan.1.dylib'))
     keg_licenses(moltenvk, lic)
     # Bundle every Homebrew dylib the binary and the bundled dylibs link, and point them at @loader_path.
-    todo = [os.path.join(stage, f) for f in os.listdir(stage) if f == 'Oblivion64' or f.endswith('.dylib')]
+    todo = [os.path.join(stage, f) for f in os.listdir(stage) if f in BINARIES or f.endswith('.dylib')]
     for f in todo:
         if f.endswith('.dylib'):
             run('install_name_tool', '-id', '@loader_path/' + os.path.basename(f), f)
@@ -151,7 +151,7 @@ def bundle_macos(stage, lic):
             run('install_name_tool', '-change', dep, '@loader_path/' + leaf, f)
     # install_name_tool invalidates the signatures; arm64 needs at least an ad-hoc one.
     for f in sorted(os.listdir(stage)):
-        if f == 'Oblivion64' or f.endswith('.dylib'):
+        if f in BINARIES or f.endswith('.dylib'):
             run('codesign', '--force', '--sign', '-', os.path.join(stage, f))
 
 
@@ -200,7 +200,7 @@ def main():
             build = os.path.join(ROOT, 'build', 'linux' if a.platform.startswith('linux') else 'macos')
             ffmpeg = os.path.join(TC, 'ffmpeg-' + a.platform)
             soname = r'lib\w+\.so\.\d+' if a.platform.startswith('linux') else r'lib\w+\.\d+\.dylib'
-            files = [os.path.join(build, 'Oblivion')]
+            files = [os.path.join(build, 'Oblivion'), os.path.join(build, 'OblivionLauncher64')]
             files += sorted(p for p in glob.glob(os.path.join(ffmpeg, 'lib', 'lib*'))
                             if re.fullmatch(soname, os.path.basename(p)))
         shutil.copyfile(os.path.join(ffmpeg, 'LICENSE.txt'), os.path.join(lic, 'FFmpeg-LICENSE.txt'))
@@ -210,6 +210,10 @@ def main():
                 sys.exit(f'missing {deps}: run toolchain/tools/build_deps.sh {family}')
             for f in sorted(os.listdir(deps)):
                 shutil.copyfile(os.path.join(deps, f), os.path.join(lic, f))
+            # The launcher's text: stb_truetype and the font it embeds (toolchain/tools/get_deps.py).
+            for src, dst in (('stb-9f755b6/LICENSE', 'stb-LICENSE.txt'),
+                             ('uncialantiqua-e2eaacb/OFL.txt', 'UncialAntiqua-OFL.txt')):
+                shutil.copyfile(os.path.join(TC, 'deps', src), os.path.join(lic, dst))
         for f in files + a.extra:
             if not os.path.isfile(f):
                 sys.exit(f'missing {f}')
@@ -222,21 +226,15 @@ def main():
             else:
                 copy(f, os.path.join(stage, leaf))
         shutil.copytree(os.path.join(TC, 'glyphs'), os.path.join(stage, 'Glyphs'))   # controller prompt art
-        if family != 'windows':   # the GOG installer runs on Windows; elsewhere this unpacks it
-            gog = os.path.join(stage, 'extract-gog.py')
-            shutil.copyfile(os.path.join(TC, 'tools', 'gog_extract.py'), gog)
-            os.chmod(gog, 0o755)
-        if family == 'macos':
-            cmd = os.path.join(stage, 'Install from GOG.command')
-            open(cmd, 'w', newline='\n').write('#!/bin/sh\ncd "$(dirname "$0")" && exec /usr/bin/python3 extract-gog.py\n')
-            os.chmod(cmd, 0o755)
         open(os.path.join(stage, 'VIBLIVION-README.txt'), 'w', newline='\r\n' if family == 'windows' else '\n').write(
             HOW_TO[family].format(version=a.version, platform=a.platform))
 
         if a.platform.startswith('linux'):
-            run('strip', os.path.join(stage, exe))
+            for b in BINARIES:
+                run('strip', os.path.join(stage, b))
         elif a.platform == 'macos-arm64':
-            run('strip', '-S', os.path.join(stage, exe))   # debug map: object paths of the build machine
+            for b in BINARIES:
+                run('strip', '-S', os.path.join(stage, b))   # debug map: object paths of the build machine
             bundle_macos(stage, lic)
 
         os.makedirs(a.out, exist_ok=True)

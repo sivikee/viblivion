@@ -29,7 +29,7 @@ Extract into your Oblivion folder and run ./Oblivion64. Needs glibc 2.35 or newe
 
 ### GOG on Linux and macOS
 
-GOG's installer only runs on Windows. Extract the archive into an empty folder and run `./extract-gog.py` there (on macOS, double-click `Install from GOG.command`), then pick the offline installer's `setup_*.exe`, with its `.bin` parts beside it. It installs the game into that folder. Needs [innoextract](https://constexpr.org/innoextract/): `brew install innoextract` or `sudo apt install innoextract`.
+GOG's installer only runs on Windows. Extract the archive into an empty folder, run `OblivionLauncher64` there and pick **Install from GOG**, then the offline installer's `setup_*.exe`, with its `.bin` parts beside it. The game goes into that folder; then **Play**. Needs [innoextract](https://constexpr.org/innoextract/): `brew install innoextract` or `sudo apt install innoextract`.
 
 ### Switch (Atmosphere)
 

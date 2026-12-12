@@ -10,3 +10,4 @@ dist/
 build/linux/
 build/linux-deps/
 build/macos-deps/
+build/launcher/

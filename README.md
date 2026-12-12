@@ -48,7 +48,7 @@ libavutil, libswscale) development packages.
 ```
 python3 -I toolchain/tools/get_deps.py
 cmake -G Ninja -B build/linux -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-cmake --build build/linux --target Oblivion
+cmake --build build/linux --target Oblivion OblivionLauncher64
 ```
 
 Release builds link SDL2, OpenAL Soft and glslang statically and need only glibc 2.35: in an ubuntu:22.04 container,
@@ -64,7 +64,7 @@ Xcode command line tools, and from Homebrew: cmake, ninja, sdl2, openal-soft, mo
 toolchain/tools/build_ffmpeg.sh macos-arm64 "$PWD/toolchain/ffmpeg-macos-arm64"
 python3 -I toolchain/tools/get_deps.py
 cmake -G Ninja -B build/macos -DCMAKE_PREFIX_PATH=$(brew --prefix openal-soft)
-ninja -C build/macos Oblivion
+ninja -C build/macos Oblivion OblivionLauncher64
 ```
 
 Release builds link SDL2, OpenAL Soft and glslang statically and run on macOS 13.3 and later: run
@@ -103,11 +103,12 @@ VIBLIVION-README.txt with the steps. Every platform needs Vulkan 1.2.
 - Switch: extract to the SD card root and copy your Data folder to /switch/oblivion/Data. Launch from the Homebrew
   Menu, opened by holding R while starting a game.
 
-GOG's installer only runs on Windows. On Linux and macOS, extract the release archive into an empty folder and run
-extract-gog.py there (on macOS, double-click Install from GOG.command). Pick the offline installer's setup_*.exe, with
-its setup_*-1.bin and -2.bin parts beside it, and it installs the game into that folder, along with the installer's
-Plugins.txt, which turns the DLCs on. It needs innoextract (brew install innoextract, apt install innoextract), and
-./extract-gog.py --check setup_*.exe verifies a download without extracting it.
+On Linux and macOS, OblivionLauncher64 is the original launcher's Play and Exit, drawn with the art of your own
+OblivionLauncher.exe, plus Install from GOG, since GOG's installer only runs on Windows: extract the release archive
+into an empty folder, run OblivionLauncher64 there, pick Install from GOG and the offline installer's setup_*.exe (its
+setup_*-1.bin and -2.bin parts beside it). The game goes into that folder, with the installer's Plugins.txt, which
+turns the DLCs on; then Play. It needs innoextract (brew install innoextract, apt install innoextract).
+OblivionLauncher64 --install setup_*.exe does the same from a terminal, and --check verifies a download.
 
 Saves, Oblivion.ini and Plugins.txt are the original game's: My Games\Oblivion on Windows, and on Linux the Steam
 Proton prefix of a Steam install. Elsewhere they go in the game folder. A folder an earlier build made

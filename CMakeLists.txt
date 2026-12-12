@@ -339,6 +339,11 @@ if(NOT NX)
         DEPENDS Oblivion)
 endif()
 
+# The launcher (Play, Install from GOG, Exit) beside the binary on Linux and macOS: src/Launcher.
+if(NOT WIN32 AND NOT NX)
+    add_subdirectory(src/Launcher)
+endif()
+
 # Build-time SPIR-V of the game's shader packages into VkShaders next to the binary, as build_x64.py does, so a first
 # launch compiles nothing. Needs the game data (TES4_GAME_DIR, default $OBLIVION_DIR); skipped without it.
 set(TES4_GAME_DIR "$ENV{OBLIVION_DIR}" CACHE PATH "game folder for the shader precompile")

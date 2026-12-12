@@ -1,0 +1,60 @@
+# Builds OblivionLauncher64 (src/Launcher) on its own on Ubuntu 22.04 (the release container's) and macOS, and runs
+# toolchain/tests/launcher_test.py: Install from GOG against a stand-in innoextract, the window drawn with art from a
+# stand-in OblivionLauncher.exe, packaging, and the real innoextract from apt and Homebrew. The release workflow
+# builds it into the archives with the game.
+name: launcher
+
+on:
+  pull_request:
+    paths:
+      - src/Launcher/**
+      - toolchain/tests/launcher_test.py
+      - toolchain/tools/get_deps.py
+      - toolchain/tools/package_release.py
+      - .github/workflows/launcher.yml
+  push:
+    branches: [main]
+    paths:
+      - src/Launcher/**
+      - toolchain/tests/launcher_test.py
+      - toolchain/tools/get_deps.py
+      - toolchain/tools/package_release.py
+      - .github/workflows/launcher.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            deps: >-
+              sudo apt-get update &&
+              sudo apt-get install -y --no-install-recommends clang cmake ninja-build libsdl2-dev innoextract
+            cmake: -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          - os: macos-15
+            deps: brew install ninja sdl2 innoextract
+            cmake: -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ${{ matrix.deps }}
+      - run: python3 -I toolchain/tools/get_deps.py
+      - name: Build
+        run: |
+          cmake -G Ninja -S src/Launcher -B build/launcher -DCMAKE_BUILD_TYPE=RelWithDebInfo ${{ matrix.cmake }}
+          ninja -C build/launcher
+      - run: python3 -I -W error::ResourceWarning toolchain/tests/launcher_test.py -v
+        env:
+          GOG_TEST_REAL_INNOEXTRACT: 1

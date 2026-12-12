@@ -6,12 +6,16 @@
 # - OpenAL Soft 1.25.2 binaries (github.com/kcat/openal-soft): headers, x64 import lib and soft_oal.dll, which the
 #   build installs as OpenAL32.dll. LGPL-2.1: ship it as a separate DLL, with its COPYING.
 # - minimp3 (github.com/lieff/minimp3) at a pinned commit: minimp3.h. CC0.
+# - stb_truetype (github.com/nothings/stb) at a pinned commit: the launcher's text. Public domain or MIT.
+# - Uncial Antiqua (github.com/google/fonts) at a pinned commit: the font the launcher embeds. SIL OFL 1.1.
 # Each package lands in toolchain\deps\<name>; only the listed members are extracted. The archive is downloaded to a
 # fresh temporary folder that is deleted afterwards. Re-running skips packages already present unless --force.
 import argparse, hashlib, os, shutil, sys, tempfile, urllib.request, zipfile
 
 DEPS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'deps')
 MINIMP3 = '48e3a085f0e1a99446b34614e1e7f17f09dc2e82'
+STB = '9f755b604db3492df2cbeb39bf84b81e3e3932e3'
+FONTS = 'e2eaacb618fed23ddaa826fc66198b619359ce53'
 
 # name -> archive URL, SHA-256 and member prefixes to extract (relative to the archive's top folder)
 ZIPS = {
@@ -31,6 +35,19 @@ FILES = {
                       'eb4b44812cfe77a358aa1820462cc877473a8d97206009ebecd18b60a123875a'),
         'LICENSE': (f'https://raw.githubusercontent.com/lieff/minimp3/{MINIMP3}/LICENSE',
                     '6a1ee543e5282cd9061881edf462e6fdab181f328da71fc2c9a6950a80e94d01'),
+    },
+    'stb-' + STB[:7]: {
+        'stb_truetype.h': (f'https://raw.githubusercontent.com/nothings/stb/{STB}/stb_truetype.h',
+                           '428cfe93520f2aed5e413a220b0db5bba5b17e2ebe5a64e4a8efa9eeeb67ec5f'),
+        'LICENSE': (f'https://raw.githubusercontent.com/nothings/stb/{STB}/LICENSE',
+                    'eb36e45c704dd0b59730115523e089b051852625b4db0a6fe76c991900af20e7'),
+    },
+    'uncialantiqua-' + FONTS[:7]: {
+        'UncialAntiqua-Regular.ttf': (
+            f'https://raw.githubusercontent.com/google/fonts/{FONTS}/ofl/uncialantiqua/UncialAntiqua-Regular.ttf',
+            '33a5128b59d1c95d4f3788164f4ab3a1196f0a982263cb2cd278c47418366766'),
+        'OFL.txt': (f'https://raw.githubusercontent.com/google/fonts/{FONTS}/ofl/uncialantiqua/OFL.txt',
+                    '244ca4ef7b106d8c660e9a00cecf5d581b6a222f447d7d59a8f61711b2ad3400'),
     },
 }
 

@@ -181,7 +181,7 @@ jobs:
         run: |
           docker exec build cmake -G Ninja -B build/linux -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DTES4_STATIC_DEPS="$PWD/build/linux-deps"
-          docker exec build ninja -C build/linux Oblivion
+          docker exec build ninja -C build/linux Oblivion OblivionLauncher64
       - name: Package
         run: |
           v=$GITHUB_REF_NAME; [ "$GITHUB_REF_TYPE" = tag ] || v=dev-$(git rev-parse --short=7 HEAD)
@@ -218,7 +218,7 @@ jobs:
       - name: Build
         run: |
           cmake -G Ninja -B build/macos -DTES4_STATIC_DEPS="$PWD/build/macos-deps" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
-          ninja -C build/macos Oblivion
+          ninja -C build/macos Oblivion OblivionLauncher64
       - name: Package
         run: |
           v=$GITHUB_REF_NAME; [ "$GITHUB_REF_TYPE" = tag ] || v=dev-$(git rev-parse --short=7 HEAD)

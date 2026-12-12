@@ -13,7 +13,7 @@ BAD=0
 BASE='libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libz.so.1 ld-linux-x86-64.so.2 ld-linux-aarch64.so.1'
 newest() { sort -t. -k1,1n -k2,2n | tail -n 1; }
 
-for f in "$W/Oblivion64" "$W"/lib*.so.*; do
+for f in "$W/Oblivion64" "$W/OblivionLauncher64" "$W"/lib*.so.*; do
     [ -f "$f" ] || continue
     name=$(basename "$f")
     for lib in $(readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
