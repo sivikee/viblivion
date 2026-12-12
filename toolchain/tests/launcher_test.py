@@ -112,7 +112,9 @@ class Parts(Base):
     @unittest.skipIf(any(os.access(os.path.join(d, 'innoextract'), os.X_OK)
                          for d in ('/opt/homebrew/bin', '/usr/local/bin')), 'a real innoextract is installed')
     def test_no_innoextract(self):
-        r = self.install(env=dict(self.env, PATH='/usr/bin:/bin'))
+        empty = os.path.join(self.tmp, 'empty')   # the launcher needs nothing else from PATH
+        os.makedirs(empty)
+        r = self.install(env=dict(self.env, PATH=empty))
         self.assertEqual(r.returncode, 1)
         self.assertIn('innoextract was not found', r.stderr)
 
