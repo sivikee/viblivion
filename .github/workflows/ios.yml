@@ -1,10 +1,13 @@
 # The iOS app (toolchain/ios): static dependencies (cached by the script that builds them), the unsigned app, and the
-# .ipa as an artifact. Installing signs it with the player's own Apple ID (toolchain/ios/install-device.sh).
+# .ipa as an artifact. Installing signs it with the player's own Apple ID (toolchain/ios/install-device.sh, or
+# ViblivionEverywhere's Install to iPhone/iPad, which downloads the latest release's -ios.ipa). An ios-v* tag also
+# publishes the .ipa as a release.
 name: ios
 
 on:
   push:
     branches: [ios]
+    tags: ['ios-v*']
   pull_request:
     paths: ['toolchain/ios/**', 'src/Port/iOS/**', '.github/workflows/ios.yml']
   workflow_dispatch:
@@ -39,9 +42,37 @@ jobs:
           cmake -G Ninja -B build/ios -DCMAKE_TOOLCHAIN_FILE=toolchain/ios/toolchain-ios.cmake
           ninja -C build/ios
       - name: Package
-        run: toolchain/ios/package.sh build/ios/Oblivion.app "build/ios/viblivion-${GITHUB_SHA::7}-ios.ipa"
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then NAME=viblivion-${GITHUB_REF_NAME#ios-}-ios.ipa; else NAME=viblivion-${GITHUB_SHA::7}-ios.ipa; fi
+          toolchain/ios/package.sh build/ios/Oblivion.app "build/ios/$NAME"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: viblivion-ios
           path: build/ios/*.ipa
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/ios-v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: viblivion-ios
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<'EOF'
+          viblivion, the native 64-bit port of The Elder Scrolls IV: Oblivion by [new-coke](https://github.com/new-coke/viblivion), built on SurDno's [tes4decomp-public](https://github.com/SurDno/tes4decomp-public), as an iPhone and iPad app.
+
+          The easiest way in is [ViblivionEverywhere](https://github.com/sivikee/ViblivionEverywhere) on a Mac: **Install to iPhone/iPad** signs this build with your own Apple ID, installs it over USB and copies your game into it. The .ipa here is unsigned; any sideloading tool can sign it too. Needs the original 2006 Oblivion's files (Data and Oblivion_default.ini) in the app's folder, and iOS 16.3 or newer.
+
+          Touch controls show in play while no controller is connected; menus take taps, and a tap skips a movie.
+          EOF
+          gh release create "$TAG" dist/*.ipa --repo "$GITHUB_REPOSITORY" --title "viblivion for iOS ${TAG#ios-}" --notes-file notes.md
