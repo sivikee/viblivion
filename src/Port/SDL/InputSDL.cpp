@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <string>
 #ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned int __stdcall GetDoubleClickTime(void);
 #endif
@@ -551,8 +552,17 @@ namespace port
 #endif
             return PAD_FAMILY_NINTENDO;
         default:
-            return PAD_FAMILY_GENERIC;
+            break;
         }
+        // A pad SDL doesn't know by its ids may still say what it is, as a phone controller's PlayStation edition
+        // does (Backbone One PlayStation Edition, an MFi controller on iOS).
+        std::string kName = SDL_GameControllerName(pPad) ? SDL_GameControllerName(pPad) : "";
+        for (char& c : kName)
+            c = (char)SDL_tolower((unsigned char)c);
+        if (kName.find("playstation") != std::string::npos || kName.find("dualsense") != std::string::npos ||
+            kName.find("dualshock") != std::string::npos)
+            return PAD_FAMILY_PLAYSTATION;
+        return PAD_FAMILY_GENERIC;
 #endif
     }
 
