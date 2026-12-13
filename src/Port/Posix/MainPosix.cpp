@@ -60,6 +60,47 @@ static void PrepareIosIni()
 }
 #endif
 
+#if TARGET_OS_IOS
+static void CopyIfMissing(const std::string& akFrom, const char* apTo)
+{
+    struct stat kStat;
+    if (!stat(apTo, &kStat))
+        return;
+    FILE* pIn = fopen(akFrom.c_str(), "rb");
+    if (!pIn)
+        return;
+    if (FILE* pOut = fopen(apTo, "wb"))
+    {
+        char ac[65536];
+        for (size_t n; (n = fread(ac, 1, sizeof(ac), pIn)) > 0;)
+            fwrite(ac, 1, n, pOut);
+        fclose(pOut);
+    }
+    fclose(pIn);
+}
+
+// A game built into the app (ViblivionEverywhere's Make an iOS .ipa puts it in Oblivion.app/Game, for any
+// sideloading tool): Documents/Data becomes a link to its Data, which stays read-only in the app, unless the player
+// has a Data folder of their own there. The ini and Plugins.txt are copied out once, as the player's to change. The
+// app's folder moves with each update, so the link is made again each start.
+static void UseBundledGame()
+{
+    std::string kGame = port::ios::BundleFolder() + "/Game";
+    struct stat kStat;
+    if (stat((kGame + "/Data/Oblivion.esm").c_str(), &kStat))
+        return;
+    if (lstat("Data", &kStat) || S_ISLNK(kStat.st_mode) || (S_ISDIR(kStat.st_mode) && rmdir("Data") == 0))
+    {
+        unlink("Data");
+        symlink((kGame + "/Data").c_str(), "Data");
+    }
+    CopyIfMissing(kGame + "/Oblivion_default.ini", "Oblivion_default.ini");
+    mkdir("Local", 0755);
+    mkdir("Local/Oblivion", 0755);
+    CopyIfMissing(kGame + "/Plugins.txt", "Local/Oblivion/Plugins.txt");
+}
+#endif
+
 int main(int argc, char** argv)
 {
 #if TARGET_OS_IOS
@@ -68,6 +109,9 @@ int main(int argc, char** argv)
     std::string kDocs = port::ios::DocumentsFolder();
     setenv("TES4_USER_DIR", kDocs.c_str(), 0);
     chdir(kDocs.c_str());
+    UseBundledGame();
+    // An empty folder until something is in it doesn't show in the Files app: Data there gives the game a place.
+    mkdir("Data", 0755);
     struct stat kData;
     if (stat("Data/Oblivion.esm", &kData))
     {
