@@ -6495,6 +6495,11 @@ bool Main::LoadPluginsFromFile(const char* pPath, const char* pFilename)
     {
         while (fgets(acLine, 0x200, pFile))
         {
+#ifndef _WIN32
+            // Port: a Plugins.txt saved on Windows ends its lines in \r\n, which only Windows' text mode reads as \n:
+            // a name with \r left on matches no plugin, so only the last line (which has no line end) loaded.
+            acLine[strcspn(acLine, "\r\n")] = 0;
+#endif
             UInt32 uiLen = strlen(acLine);
             if (acLine[0] != '#' && uiLen > 1)
             {
