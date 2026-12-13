@@ -387,6 +387,7 @@ namespace
 {
     VTouchOverlay* g_pOverlay;
     UIButton* g_pToggle;   // "Touch controls: On/Off", in the menus
+    UIButton* g_pBack;     // "Back", in the menus: the pad's B, which closes a menu that a tap opened (Inventory)
     NSString* const kEnabledKey = @"TouchControls";
 
     bool Enabled()
@@ -434,6 +435,16 @@ namespace
             g_pOverlay.hidden = !bShow;
         }
         g_pToggle.hidden = !(bNoPad && bMenu);
+        bool bBack = bPad && bMenu;
+        if (!bBack && !g_pBack.hidden && g_pPad)   // the menu closed under the finger: let go of B
+            SDL_JoystickSetVirtualButton(g_pPad, SDL_CONTROLLER_BUTTON_B, 0);
+        g_pBack.hidden = !bBack;
+        if (bBack)
+        {
+            UIView* pParent = g_pBack.superview;
+            UIEdgeInsets kSafe = pParent.safeAreaInsets;
+            g_pBack.frame = CGRectMake(kSafe.left + 16, kSafe.top + 12, 96, 36);
+        }
     }
 }
 
@@ -445,6 +456,17 @@ namespace
     [[NSUserDefaults standardUserDefaults] setBool:!Enabled() forKey:kEnabledKey];
     ShowToggleState();
     Update();
+}
+// Back holds the virtual pad's B for as long as the finger is on it, as a pad's button is held.
+- (void)backDown:(id)apSender
+{
+    if (g_pPad)
+        SDL_JoystickSetVirtualButton(g_pPad, SDL_CONTROLLER_BUTTON_B, 1);
+}
+- (void)backUp:(id)apSender
+{
+    if (g_pPad)
+        SDL_JoystickSetVirtualButton(g_pPad, SDL_CONTROLLER_BUTTON_B, 0);
 }
 @end
 
@@ -458,7 +480,10 @@ namespace ios
         Update();
         UIView* pParent = g_pToggle.superview;
         if (pParent && pParent.subviews.lastObject != g_pToggle)
+        {
+            [pParent bringSubviewToFront:g_pBack];
             [pParent bringSubviewToFront:g_pToggle];
+        }
     }
 
     void AttachTouchControls(SDL_Window* apWindow)
@@ -489,6 +514,19 @@ namespace ios
         g_pToggle.hidden = YES;
         [g_pToggle addTarget:s_pTarget action:@selector(toggle:) forControlEvents:UIControlEventTouchUpInside];
         [pWindow addSubview:g_pToggle];
+        g_pBack = [UIButton buttonWithType:UIButtonTypeSystem];
+        g_pBack.backgroundColor = g_pToggle.backgroundColor;
+        g_pBack.layer.cornerRadius = 18;
+        g_pBack.layer.borderWidth = 1;
+        g_pBack.layer.borderColor = g_pToggle.layer.borderColor;
+        g_pBack.tintColor = UIColor.whiteColor;
+        g_pBack.titleLabel.font = g_pToggle.titleLabel.font;
+        [g_pBack setTitle:@"Back" forState:UIControlStateNormal];
+        g_pBack.hidden = YES;
+        [g_pBack addTarget:s_pTarget action:@selector(backDown:) forControlEvents:UIControlEventTouchDown];
+        [g_pBack addTarget:s_pTarget action:@selector(backUp:)
+           forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+        [pWindow addSubview:g_pBack];
         ShowToggleState();
         for (NSNotificationName n in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification])
             [[NSNotificationCenter defaultCenter] addObserverForName:n object:nil queue:NSOperationQueue.mainQueue
