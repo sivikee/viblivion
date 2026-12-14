@@ -97,7 +97,7 @@ void PauseMenu::DoClick(SInt32 aiID, Tile* apTarget)
     }
     else if (aiID == 8)
     {
-#ifdef TES4_IOS // an iOS app leaves by the Home Screen: Main Menu, without Exit
+#ifdef VIBLIVION_IOS // an iOS app leaves by the Home Screen: Main Menu, without Exit
         Interface::CreateMessageMenu(sReturnToMainMenu.uValue.str, ClickButtonCancel, 1, sCancel.uValue.str, sMainMenu.uValue.str, 0);
 #else
         Interface::CreateMessageMenu(sReturnToMainMenu.uValue.str, ClickButtonCancel, 1, sCancel.uValue.str, sMainMenu.uValue.str, sExitGameAffirm.uValue.str, 0);

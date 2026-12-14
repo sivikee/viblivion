@@ -107,7 +107,7 @@ int main(int argc, char** argv)
     // The app's Documents folder is the game folder, as the Switch's SD card folder is: Data, Oblivion_default.ini,
     // and the ini, saves and Plugins.txt where a GOG install keeps them (My Games/Oblivion, Local/Oblivion).
     std::string kDocs = port::ios::DocumentsFolder();
-    setenv("TES4_USER_DIR", kDocs.c_str(), 0);
+    setenv("VIBLIVION_USER_DIR", kDocs.c_str(), 0);
     chdir(kDocs.c_str());
     UseBundledGame();
     // An empty folder until something is in it doesn't show in the Files app: Data there gives the game a place.

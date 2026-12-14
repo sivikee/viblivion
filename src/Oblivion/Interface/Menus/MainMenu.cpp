@@ -35,7 +35,7 @@
 #include <string.h>
 #include "Types.h"
 #include <windows.h>
-#ifdef TES4_OBSE
+#ifdef VIBLIVION_OBSE
 #include "OBSE/Hooks.h"
 #endif
 
@@ -87,7 +87,7 @@ void MainMenu::AttachTileByID(SInt32 aiID, Tile* apTile)
     else if (aiID == 7)
     {
         pQuitButton = apTile;
-#ifdef TES4_IOS // iOS apps don't quit themselves
+#ifdef VIBLIVION_IOS // iOS apps don't quit themselves
         apTile->Set(Tile::eVisible, 1.0f);   // &false;
 #endif
     }
@@ -124,7 +124,7 @@ void MainMenu::DoClick(SInt32 aiID, Tile* apTarget)
         CreditsMenu::Create();
         break;
     case 7:
-#ifdef TES4_IOS // no Quit on iOS (its button is hidden)
+#ifdef VIBLIVION_IOS // no Quit on iOS (its button is hidden)
         break;
 #endif
         DoLeave(aiID, apTarget);
@@ -421,7 +421,7 @@ void MainMenu::ConfirmNewGame()
         // 1.2 change: player anims are no longer queued when a new game starts.
         pPlayer->QueuePlayerAnims();
 #endif
-#ifdef TES4_OBSE
+#ifdef VIBLIVION_OBSE
         OBSEHooks::NewGame();  // OBSE replaced this call
 #else
         DoNothing();
