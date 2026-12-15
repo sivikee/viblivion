@@ -6,7 +6,7 @@ name: ios
 
 on:
   push:
-    branches: [ios]
+    branches: [mobile]
     tags: ['ios-v*']
   pull_request:
     paths: ['toolchain/ios/**', 'src/Port/iOS/**', '.github/workflows/ios.yml']

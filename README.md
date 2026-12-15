@@ -1,15 +1,37 @@
-# viblivion
+# viblivion-mobile
 
-[![Download](https://img.shields.io/github/v/release/new-coke/viblivion?style=for-the-badge&label=Download&color=6E6E73)](https://github.com/new-coke/viblivion/releases/latest/)  [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/Uevs4psh8g)
+[![Download](https://img.shields.io/github/v/release/sivikee/viblivion-mobile?style=for-the-badge&label=Download&color=6E6E73)](https://github.com/sivikee/viblivion-mobile/releases/latest/)
 
-A native 64-bit port of The Elder Scrolls IV: Oblivion (1.2.0416) for Windows, Linux, macOS and Nintendo Switch,
-built from a source reconstruction of the original game.
+A fork of [viblivion](https://github.com/new-coke/viblivion) by [new-coke](https://github.com/new-coke), the native
+64-bit port of The Elder Scrolls IV: Oblivion (1.2.0416), with continued support for iPhone and iPad. Android is
+planned next. It follows viblivion's releases, so every fix there comes here too.
 
-Built on [tes4decomp-public](https://github.com/SurDno/tes4decomp-public) by [SurDno](https://github.com/SurDno). All
-decompilation credit goes to that project.
+viblivion is built on [tes4decomp-public](https://github.com/SurDno/tes4decomp-public) by
+[SurDno](https://github.com/SurDno). All decompilation credit goes to that project.
 
 Needs the original 2006 Oblivion (Game of the Year Deluxe, Steam or GOG), not Oblivion Remastered. No game data
 included.
+
+## iPhone and iPad
+
+- **Install:** [ViblivionEverywhere](https://github.com/sivikee/ViblivionEverywhere), the launcher, does it for you. On
+  a Mac, **Install to iPhone/iPad** signs the latest build with your Apple ID, installs it over USB and copies your game
+  into it. On Windows or Linux, **Make an iPhone/iPad .ipa** puts your game inside the app for a sideloading tool
+  (Sideloadly, AltStore and others). Running either again updates the app and keeps your saves.
+- **The .ipa** on [Releases](https://github.com/sivikee/viblivion-mobile/releases) is unsigned, without game files.
+  Needs iOS 16.3 or newer.
+- **Controls:** touch controls in play while no controller is connected, taps in the menus, and any MFi, Xbox,
+  PlayStation or Switch controller.
+- **Branches:** `mobile` is the default branch: the mobile port, its releases, and where pull requests go. `main`
+  follows viblivion's own `main`.
+- **Issues** with the mobile port go [here](https://github.com/sivikee/viblivion-mobile/issues). For problems that
+  happen on desktop too, report them to [viblivion](https://github.com/new-coke/viblivion/issues).
+
+## Android
+
+Planned.
+
+The rest of this page is viblivion's own README.
 
 ## Highlights
 
