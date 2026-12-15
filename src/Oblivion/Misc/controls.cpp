@@ -1546,7 +1546,13 @@ extern SettingT<INISettingCollection> fJoystickMoveFBMult;
 extern SettingT<INISettingCollection> fJoystickMoveLRMult;
 extern SettingT<INISettingCollection> fJoystickLookSensitivity;
 
-// An Xbox-layout pad with nothing bound (the shipped INI binds no joystick buttons) gets the 360 layout.
+// The PC game's Oblivion_default.ini binds a generic DirectInput pad: Use on button 7, Block on 6, Sneak on 10. On this
+// joystick's buttons that is Use on Menu, Block on View, Sneak on LT and nothing on RT.
+static const UInt8 kaucPcJoystickDefaults[0x1D] = {
+    0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0x00, 0x06, 0x05, 0x02, 0x0A, 0xFF, 0xFF, 0xFF, 0x03, 0xFF, 0x01, 0x08, 0xFF,
+    0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0xFF, 0xFF, 0x04 };
+
+// An Xbox-layout pad with nothing bound, or with the PC game's shipped bindings, gets the 360 layout.
 #ifdef __SWITCH__
 // The pad layout an ini was bound with; an older one is replaced by SetXboxJoystickDefaults.
 SettingT<INISettingCollection> iSwitchPadLayout("iSwitchPadLayout:Controls", 0);
@@ -1573,12 +1579,14 @@ void Controls::BindUnboundXboxJoystick()
         fJoystickMoveFBMult.uValue.f = 0.97f;
     if (fJoystickMoveLRMult.uValue.f >= 0.98f)
         fJoystickMoveLRMult.uValue.f = 0.97f;
+    bool bUnbound = true, bPcDefaults = true;
     for (SInt32 i = 0; i < 0x1D; ++i)
     {
-        if (cControlMap[2][i] != 0xFF)
-            return;
+        bUnbound = bUnbound && cControlMap[2][i] == 0xFF;
+        bPcDefaults = bPcDefaults && (UInt8)cControlMap[2][i] == kaucPcJoystickDefaults[i];
     }
-    SetXboxJoystickDefaults();
+    if (bUnbound || bPcDefaults)
+        SetXboxJoystickDefaults();
 }
 #endif
 

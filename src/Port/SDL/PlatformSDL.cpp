@@ -8,7 +8,12 @@
 #include "Port/Switch/SwitchPort.h"
 #include <SDL.h>
 #ifdef __APPLE__
+#include <TargetConditionals.h>
+#include <dlfcn.h>
 #include <pthread.h>
+#endif
+#if TARGET_OS_IOS
+#include "Port/iOS/IosPort.h"
 #endif
 #include <SDL_syswm.h>
 #include <SDL_vulkan.h>
@@ -112,6 +117,14 @@ namespace port
         // Fullscreen covers the whole screen, camera housing strip included, not a Space (read at SDL_Init).
         SDL_SetHint("SDL_VIDEO_MAC_FULLSCREEN_SPACES", "0");
 #endif
+#if TARGET_OS_IOS
+        SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");   // no tilt pad: it would be the game's first joystick
+        SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");      // dimmed, and a swipe from the edge needs two
+        SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+        // Fingers reach the game as fingers (InputSDL.cpp: the menu cursor goes where they touch), not as SDL's
+        // relative mouse, which would drag the cursor from where it was.
+        SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+#endif
 #ifdef _WIN32
         // Real pixels under display scaling: unaware, Windows reports 1536x864 for a 1080p screen at 125%, which is no
         // display mode (fullscreen fails) and renders windowed at that size, stretched.
@@ -135,14 +148,24 @@ namespace port
         std::string kVulkan;
         if (char* pBase = SDL_GetBasePath())
         {
+#if TARGET_OS_IOS
+            kVulkan = std::string(pBase) + "Frameworks/MoltenVK.framework/MoltenVK";   // in the .app
+#else
             kVulkan = std::string(pBase) + "libvulkan.1.dylib";
+#endif
             SDL_free(pBase);
             if (access(kVulkan.c_str(), R_OK) == 0)
                 pVulkan = kVulkan.c_str();
         }
 #endif
         if (SDL_Vulkan_LoadLibrary(pVulkan) < 0)
-            PortLog("SDL_Vulkan_LoadLibrary: %s\n", SDL_GetError());
+        {
+            PortLog("SDL_Vulkan_LoadLibrary(%s): %s\n", pVulkan ? pVulkan : "default", SDL_GetError());
+#ifdef __APPLE__
+            if (pVulkan && !dlopen(pVulkan, RTLD_NOW | RTLD_LOCAL))   // SDL's message drops dyld's reason
+                PortLog("dlopen: %s\n", dlerror());
+#endif
+        }
 #ifdef __APPLE__
         // Retina: the swapchain gets the display's pixels, not its points (a 2x downscale and macOS's upscale back).
         s_pWindow = SDL_CreateWindow(apTitle, 0, 0, 320, 240, SDL_WINDOW_SHOWN | SDL_WINDOW_VULKAN | SDL_WINDOW_ALLOW_HIGHDPI);
@@ -159,7 +182,9 @@ namespace port
         FrameBorders(iLeft, iTop);
         PrimaryOrigin(iOriginX, iOriginY);
         SDL_SetWindowPosition(s_pWindow, iOriginX + iLeft, iOriginY + iTop);
-#ifdef __APPLE__
+#if TARGET_OS_IOS
+        port::ios::AttachTouchControls(s_pWindow);
+#elif defined(__APPLE__)
         SDL_RaiseWindow(s_pWindow);   // a process started from a shell is not activated; Windows focuses a new window
 #endif
         SDL_StopTextInput();   // keys come as scancodes; no IME

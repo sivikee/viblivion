@@ -1068,6 +1068,7 @@ bool MoviePlayer::CheckContinuePlaying(bool abAllowInterruption)
 #ifndef XENON  // the Xbox has no window message pump or lost device
 #ifdef VIBLIVION_SDL
     port::PumpEvents();
+    port::InputSetMenuMode(true);   // no on-screen controls over a movie
 #else
     MSG msg;
     while (PeekMessageA(&msg, 0, 0, 0, PM_REMOVE))
@@ -1087,7 +1088,11 @@ bool MoviePlayer::CheckContinuePlaying(bool abAllowInterruption)
     {
         Controls* input = appMain->GetControls();
         input->Poll();
-        if (input->GetUserAction((USERACTIONS)UACTN_ACTIVATE, (TOGGLE_FLAGS)TF_PRESSED) || input->GetUserAction(UACTN_OPTIONSMENU, TF_PRESSED))
+        bool bTap = false;
+#ifdef VIBLIVION_SDL
+        bTap = port::InputTakeTap();   // a touch screen skips on a tap
+#endif
+        if (bTap || input->GetUserAction((USERACTIONS)UACTN_ACTIVATE, (TOGGLE_FLAGS)TF_PRESSED) || input->GetUserAction(UACTN_OPTIONSMENU, TF_PRESSED))
         {
             if (MoviePlayer::GetPlayingSequence())
                 MoviePlayer::bStopSequence = true;

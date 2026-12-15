@@ -12,6 +12,7 @@
 #include "Oblivion/Misc/Main.h"
 #include "Port/Platform.h"
 #include "TESShared/BSTimer.h"
+#include "TESShared/Settings/XINISetting.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -332,6 +333,9 @@ const char* GamepadUI::PadEntityTrait(const char* apEntity, const char* apFile)
 
 // The pad family whose glyphs show (port::PadFamily); the last pad used keeps it while the keys are in use.
 static SInt32 s_iGlyphFamily = port::PAD_FAMILY_XBOX;
+// Port: whose button glyphs show whatever pad is in use: 0 the pad's own, 1 Xbox, 2 PlayStation, 3 Nintendo,
+// 4 Steam Deck. For a pad that names itself as something else (a phone controller in another's colours).
+SettingT<INISettingCollection> iPadGlyphs("iPadGlyphs:Controls", 0);
 static const char* const kapGlyphFolder[] = { 0, "playstation", "nintendo", "steamdeck", "steamdeck" };   // Xbox keeps the game's art
 
 // The game file name of a glyph texture (a path's last part), or 0.
@@ -388,6 +392,9 @@ void GamepadUI::UpdateHints(Tile* apRoot, bool abForce)
     if (pControls && pControls->IsPadInUse())
     {
         SInt32 iFamily = port::InputPadFamily(pControls->uiActivePad);
+        SInt32 iChosen = iPadGlyphs.uValue.i;
+        if (iChosen >= 1 && iChosen <= port::PAD_FAMILY_STEAMDECK + 1)
+            iFamily = iChosen - 1;
         if (iFamily != s_iGlyphFamily)
         {
             s_iGlyphFamily = iFamily;

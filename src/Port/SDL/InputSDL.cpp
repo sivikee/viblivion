@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <string>
 #ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned int __stdcall GetDoubleClickTime(void);
 #endif
@@ -63,6 +64,14 @@ namespace port
     static UInt8 s_aucKeyLatch[256];   // pressed since the last poll, so a tap between two frames still counts
     static UInt32 s_uiButtonLatch;
     static SInt32 s_iWheel;
+
+    // The first finger on the game's view (InputTakeTouchCursor): where it is, where it started, whether it has
+    // dragged (a drag scrolls and does not click), and the drag not yet turned into wheel steps.
+    static SDL_FingerID s_iFinger = -1;
+    static float s_fTouchX, s_fTouchY, s_fTouchStartY, s_fScrollRest;
+    static bool s_bTouchCursor, s_bTouchDragged;
+    static UInt32 s_uiTapTicks;
+    static bool s_bMenuMode = true;   // menus and movies come first
 
     struct Pad { SDL_GameController* pController; SDL_Joystick* pJoystick; float fDeadzone; };
     static Pad s_akPads[8];
@@ -131,8 +140,93 @@ namespace port
             s_bPadsChanged = true;
             s_bXPadsChanged = true;
             break;
+        case SDL_FINGERDOWN:
+            if (s_iFinger != -1)
+                break;
+            s_iFinger = e.tfinger.fingerId;
+            s_fTouchX = e.tfinger.x;
+            s_fTouchY = s_fTouchStartY = e.tfinger.y;
+            s_fScrollRest = 0.0f;
+            s_bTouchCursor = true;
+            s_bTouchDragged = false;
+            break;
+        case SDL_FINGERMOTION:
+            if (e.tfinger.fingerId != s_iFinger)
+                break;
+            s_fTouchX = e.tfinger.x;
+            s_fTouchY = e.tfinger.y;
+            s_bTouchCursor = true;
+            if (fabsf(e.tfinger.y - s_fTouchStartY) > 0.03f)
+                s_bTouchDragged = true;
+            if (s_bTouchDragged)
+            {
+                // A finger moving down scrolls the list up, as a wheel turned up: a step each 1/16 of the screen.
+                s_fScrollRest += e.tfinger.dy * 16.0f;
+                while (s_fScrollRest >= 1.0f)
+                {
+                    s_iWheel += 120;
+                    s_fScrollRest -= 1.0f;
+                }
+                while (s_fScrollRest <= -1.0f)
+                {
+                    s_iWheel -= 120;
+                    s_fScrollRest += 1.0f;
+                }
+            }
+            break;
+        case SDL_FINGERUP:
+            if (e.tfinger.fingerId != s_iFinger)
+                break;
+            s_iFinger = -1;
+            if (!s_bTouchDragged)
+            {
+                s_uiButtonLatch |= SDL_BUTTON(SDL_BUTTON_LEFT);   // down for one poll, up on the next: a click
+                s_uiTapTicks = SDL_GetTicks();
+                if (!s_uiTapTicks)
+                    s_uiTapTicks = 1;
+            }
+            break;
         }
     }
+
+    bool InputTakeTouchCursor(float& afX, float& afY)
+    {
+        if (!s_bTouchCursor)
+            return false;
+        s_bTouchCursor = false;
+        afX = s_fTouchX;
+        afY = s_fTouchY;
+        return true;
+    }
+
+    bool InputTakeTap()
+    {
+        bool bTap = s_uiTapTicks && SDL_GetTicks() - s_uiTapTicks < 300;
+        s_uiTapTicks = 0;
+        return bTap;
+    }
+
+    void InputSetMenuMode(bool abMenu) { s_bMenuMode = abMenu; }
+
+    static const void* s_pEditingField;   // the field the on-screen keyboard is open for
+
+    void InputTextField(const void* apField, bool abEditing)
+    {
+        if (!SDL_HasScreenKeyboardSupport())
+            return;   // a desktop keeps keys as scancodes, without an input method (PlatformSDL.cpp)
+        if (abEditing)
+        {
+            s_pEditingField = apField;
+            if (!SDL_IsTextInputActive())
+                SDL_StartTextInput();   // SDL sends what is typed as key presses (Backspace, Return included)
+        }
+        else if (apField == s_pEditingField)
+        {
+            s_pEditingField = 0;
+            SDL_StopTextInput();
+        }
+    }
+    bool InputMenuMode() { return s_bMenuMode; }
 
     static UInt8 s_aucHarnessKey[256];   // InputVirtualKey: pressed for one poll, focus or not
 
@@ -458,8 +552,17 @@ namespace port
 #endif
             return PAD_FAMILY_NINTENDO;
         default:
-            return PAD_FAMILY_GENERIC;
+            break;
         }
+        // A pad SDL doesn't know by its ids may still say what it is, as a phone controller's PlayStation edition
+        // does (Backbone One PlayStation Edition, an MFi controller on iOS).
+        std::string kName = SDL_GameControllerName(pPad) ? SDL_GameControllerName(pPad) : "";
+        for (char& c : kName)
+            c = (char)SDL_tolower((unsigned char)c);
+        if (kName.find("playstation") != std::string::npos || kName.find("dualsense") != std::string::npos ||
+            kName.find("dualshock") != std::string::npos)
+            return PAD_FAMILY_PLAYSTATION;
+        return PAD_FAMILY_GENERIC;
 #endif
     }
 

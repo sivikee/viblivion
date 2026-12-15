@@ -129,6 +129,19 @@ namespace port
     // Harness: one press and release of a key (DIK code), seen while the window is inactive too.
     void InputVirtualKey(UInt8 aucDik);
 
+    // Touch screens (iOS): a finger in the menus moves the cursor to it, a tap clicks there, a drag scrolls.
+    // The cursor position a finger set since the last call, as fractions of the window.
+    bool InputTakeTouchCursor(float& afX, float& afY);
+    // Whether a tap came in the last 300 ms (a movie skips on it); taking it clears it.
+    bool InputTakeTap();
+    // The engine's state, set each frame: true while a menu, a loading screen or a movie has the screen (the
+    // on-screen controls show only in play).
+    void InputSetMenuMode(bool abMenu);
+    bool InputMenuMode();
+    // A text field starts or stops being edited (EditableTextField): the system's on-screen keyboard opens for it
+    // where there is one (iOS), and its keys reach the game as keyboard keys. Nothing elsewhere.
+    void InputTextField(const void* apField, bool abEditing);
+
     // Audio on OpenAL Soft (no HRTF, linear resampling). The device keeps DirectSound's interfaces: buffers, 3D
     // buffers and the listener map onto OpenAL sources, so the game's DirectSound calls stay as they are.
     long AudioCreateDevice(IDirectSound8** appDevice);

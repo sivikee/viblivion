@@ -67,6 +67,8 @@ Most settings change in-game, in the Video and Controls menus. Oblivion.ini keys
 - [Controls] fJoystickLookAccelStart=0.5, fJoystickLookAccelTime=0.4: stick look starts at half speed and reaches
   full speed after 0.4 seconds; a time of 0 turns it off
 - [Controls] iConsoleKey=41: the console's key as a DirectInput code (41 is the key left of 1)
+- [Controls] iPadGlyphs=0: whose button glyphs show, 0 for the controller's own, 1 Xbox, 2 PlayStation, 3 Nintendo,
+  4 Steam Deck
 - [HAVOK] bPhysicsInterpolation=1: fixed-step physics drawn with interpolation, when iUpdateType=0
 
 On Switch, bNativeResolution is 0 and bAdaptiveResolution 1, plus:

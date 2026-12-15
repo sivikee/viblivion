@@ -3,6 +3,9 @@
 #ifdef VIBLIVION_OBSE
 #include "OBSE/Hooks_Input.h"
 #endif
+#ifdef VIBLIVION_SDL
+#include "Port/Platform.h"
+#endif
 #include "BSHavok/bhkBlendController.h"
 #include "BSHavok/bhkCharacterController.h"
 #include "BSHavok/bhkCollisionObject.h"
@@ -1063,6 +1066,17 @@ void InterfaceManager::UpdateCursor()
         return;
     pCursor->GetModel()->SetAppCulled(false);
     pCursor->Set(Tile::eVisible, 2.0f);
+#ifdef VIBLIVION_SDL
+    {
+        // A finger on a touch screen puts the cursor where it is (port::InputTakeTouchCursor).
+        float fX, fY;
+        if (port::InputTakeTouchCursor(fX, fY))
+        {
+            SetCursorPos(fX, fY);
+            return;
+        }
+    }
+#endif
     SInt32 imouseX = pcontrols->GetMouseAxis(1);
     SInt32 imouseY = pcontrols->GetMouseAxis(2);
 #ifdef VIBLIVION
@@ -2508,6 +2522,9 @@ EditableTextField::~EditableTextField()
 #ifdef VIBLIVION_SDL
     PadKeyboardMenu::FieldEditing(this, false);
 #endif
+#ifdef VIBLIVION_SDL
+    port::InputTextField(this, false);
+#endif
 }
 
 // Name src: OR PDB.
@@ -2534,6 +2551,9 @@ void EditableTextField::SetEditing(bool bEditingText)
     bEditing = bEditingText;
 #ifdef VIBLIVION_SDL
     PadKeyboardMenu::FieldEditing(this, bEditingText);   // the pad's on-screen keyboard types into it
+#endif
+#ifdef VIBLIVION_SDL
+    port::InputTextField(this, bEditingText);   // the system's on-screen keyboard (iOS)
 #endif
 }
 
